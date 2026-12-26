@@ -107,6 +107,45 @@
     return last ? last.result : null;
   }
 
+  async function runBoomHelper(tabId, method) {
+    var results = await chrome.scripting.executeScript({
+      target: { tabId: tabId },
+      func: async function (name) {
+        if (!globalThis.PokeBoomBox || typeof globalThis.PokeBoomBox[name] !== 'function') {
+          return { ok: false, code: 'NOT_READY' };
+        }
+        return await globalThis.PokeBoomBox[name]();
+      },
+      args: [method]
+    });
+    if (!Array.isArray(results) || !results.length) return null;
+    var last = results[results.length - 1];
+    return last ? last.result : null;
+  }
+
+  async function runBoomInTab(tabId) {
+    var result = await runBoomHelper(tabId, 'readBox');
+    if (result && result.code === 'NOT_READY') {
+      // The page may have been opened before the extension was installed.
+      try {
+        await chrome.scripting.executeScript({ target: { tabId: tabId }, files: ['box.js', 'boom-box.js'] });
+      } catch (e) { /* ignore */ }
+      result = await runBoomHelper(tabId, 'readBox');
+    }
+    return result;
+  }
+
+  async function runBoomSaveInTab(tabId) {
+    var result = await runBoomHelper(tabId, 'readSave');
+    if (result && result.code === 'NOT_READY') {
+      try {
+        await chrome.scripting.executeScript({ target: { tabId: tabId }, files: ['box.js', 'boom-box.js'] });
+      } catch (e) { /* ignore */ }
+      result = await runBoomHelper(tabId, 'readSave');
+    }
+    return result;
+  }
+
   async function refresh() {
     currentBox = null;
     clearStatus();
@@ -136,14 +175,28 @@
     }
 
     if (isPokeboomUrl(tab.url)) {
+      var boom = null;
+      try {
+        boom = await runBoomInTab(tab.id);
+      } catch (e) {
+        boom = { ok: false, code: 'EXTRACT_FAILED', message: describeError(e) };
+      }
+      if (boom && boom.ok && boom.box) {
+        currentBox = boom.box;
+        renderBox(currentBox);
+        setStatus('已读取 Poke\'Boom 本机存档（IndexedDB），可导出 Box JSON 或备份存档。');
+        showOnly('content');
+        return;
+      }
       showNotice(
         'Poke\'Boom 页面',
-        'Box 导出与完整存档备份仅支持 PokeCatch。在 Poke\'Boom 中可使用「快速导入队伍」「列表快捷 +1 基础形态」与「全部 +1」一键按钮（两个 +1 开关相互独立）。',
+        '无法读取 Poke\'Boom 存档：' + (boom && boom.code === 'NO_SAVE'
+          ? '没有找到已登录账号的存档'
+          : describeError(boom && (boom.message || boom.code))) + '。请先在游戏中登录账号并进入游戏后重试。',
         [
-          '进入队伍界面后，标题栏会显示「导入队伍」按钮',
-          '开启下方「列表快捷 +1 基础形态」后，队伍/电脑卡片右上角会显示「+1」按钮',
-          '开启下方「显示「全部 +1」一键按钮」后，队伍标题栏会显示「全部 +1」按钮',
-          '登录并进入队伍界面后修改下方开关，无需刷新页面即可生效'
+          '登录 Poke\'Boom 账号并进入可游玩状态（存档已同步到本机）',
+          '保持该标签页在前台，再次点击工具栏上的扩展图标',
+          'Poke\'Boom 中仍可使用「快速导入队伍」「列表快捷 +1 基础形态」与「全部 +1」一键按钮'
         ]
       );
       return;
@@ -235,8 +288,9 @@
     clearStatus();
     try {
       var s = PokeCatchBox.summarize(currentBox);
-      downloadText('pokecatch-box.json', JSON.stringify(currentBox));
-      setStatus('已导出 pokecatch-box.json（' + s.total.toLocaleString('en-US') + ' 只）');
+      var name = isPokeboomUrl(currentTab && currentTab.url) ? 'pokeboom-box.json' : 'pokecatch-box.json';
+      downloadText(name, JSON.stringify(currentBox));
+      setStatus('已导出 ' + name + '（' + s.total.toLocaleString('en-US') + ' 只）');
     } catch (e) {
       setStatus('下载失败：' + describeError(e), true);
     }
@@ -275,7 +329,10 @@
     clearStatus();
     els.backupSave.disabled = true;
     try {
-      var result = await runInTab(currentTab.id, ['box.js', 'raw.js']);
+      var isBoom = isPokeboomUrl(currentTab.url);
+      var result = isBoom
+        ? await runBoomSaveInTab(currentTab.id)
+        : await runInTab(currentTab.id, ['box.js', 'raw.js']);
       if (!result || !result.ok) {
         if (result && result.code === 'NO_SAVE') {
           setStatus('未找到本机存档，无法备份。', true);
@@ -284,7 +341,7 @@
         }
         return;
       }
-      var filename = 'pokecatch-save-backup-' + timestamp() + '.json';
+      var filename = (isBoom ? 'pokeboom-save-backup-' : 'pokecatch-save-backup-') + timestamp() + '.json';
       downloadText(filename, result.raw);
       setStatus('已备份完整存档：' + filename);
     } catch (e) {

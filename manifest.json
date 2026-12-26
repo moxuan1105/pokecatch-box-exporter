@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "PokeCatch Box 导出",
   "short_name": "PC Box 导出",
-  "version": "1.6.1",
+  "version": "1.7.0",
   "description": "导出 PokeCatch Box、快速导入队伍、被遮挡/后台继续推进地图，并独立控制列表快捷 +1 与一键「全部 +1」（PokeCatch 与 Poke'Boom）。",
   "permissions": ["activeTab", "scripting", "storage"],
   "background": {
@@ -42,6 +42,11 @@
         "http://localhost/*"
       ],
       "js": ["dex-data.js", "team-core.js", "content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://pokeboom-online.club/*"],
+      "js": ["box.js", "boom-box.js"],
       "run_at": "document_idle"
     }
   ],
