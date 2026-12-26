@@ -337,9 +337,93 @@
     return !!(pick && pick.classList.contains('open'));
   }
 
+  function visibleEl(el) {
+    if (!el) return false;
+    try {
+      if (!el.offsetParent) {
+        const style = getComputedStyle(el);
+        if (style.position !== 'fixed' && style.position !== 'sticky') return false;
+      }
+    } catch (e) { /* ignore */ }
+    const rect = el.getBoundingClientRect();
+    return rect.height > 0 || rect.width > 0;
+  }
+
+  function slotHostWithin(root) {
+    if (!root || !root.querySelectorAll) return null;
+    if (root.querySelectorAll(':scope > .slot').length) return root;
+    const all = root.querySelectorAll('*');
+    for (let i = 0; i < all.length; i++) {
+      if (all[i].querySelectorAll(':scope > .slot').length) return all[i];
+    }
+    return null;
+  }
+
+  // The roster the user actually opened: walk up from the "导入队伍" button that
+  // was injected into that panel (main team screen or the Block Boss modal).
+  function scopeFromImportButton() {
+    const buttons = $all('.pcie-import-btn[data-pcie-kind="team"]');
+    for (let i = buttons.length - 1; i >= 0; i--) {
+      let node = buttons[i].parentElement;
+      while (node && node !== document.body) {
+        const host = slotHostWithin(node);
+        if (host) {
+          if (visibleEl(host)) return host;
+          break;
+        }
+        node = node.parentElement;
+      }
+    }
+    return null;
+  }
+
+  // The game shows the regular team (6 slots) and, inside the Block Boss modal,
+  // a 10-slot roster. Pick the roster that is currently on screen.
+  function teamContext() {
+    let host = scopeFromImportButton();
+    if (host && !visibleEl(host)) host = null;
+    if (!host) {
+      const counts = new Map();
+      $all('.slot').forEach(el => {
+        const parent = el.parentElement;
+        if (!parent) return;
+        counts.set(parent, (counts.get(parent) || 0) + 1);
+      });
+      let best = -1;
+      counts.forEach((count, parent) => {
+        if (count <= best) return;
+        if (!visibleEl(parent)) return;
+        best = count;
+        host = parent;
+      });
+    }
+    if (!host) {
+      const screen = document.getElementById('screen-team');
+      if (screen) {
+        const fallback = screen.querySelector('.team-slots') || screen.querySelector('#team-slots');
+        if (fallback) host = fallback;
+      }
+    }
+    if (!host) return null;
+    let slots = Array.from(host.querySelectorAll(':scope > .slot'));
+    if (!slots.length) slots = Array.from(host.querySelectorAll('.slot'));
+    let grid = null;
+    let node = host;
+    while (node && node !== document.body) {
+      const candidate = node.querySelector('.pc-grid');
+      if (candidate && visibleEl(candidate)) { grid = candidate; break; }
+      node = node.parentElement;
+    }
+    if (!grid) {
+      const grids = $all('.pc-grid').filter(visibleEl);
+      grid = grids.length ? grids[grids.length - 1] : document.getElementById('pc-grid');
+    }
+    return { host: host, grid: grid, slots: slots, max: slots.length || 6 };
+  }
+
   function getTeamMax() {
-    const slots = $all('#team-slots .slot');
-    return slots.length || 6;
+    const ctx = teamContext();
+    return ctx ? ctx.max : 6;
   }
 
   function getEventMax() {
@@ -453,12 +537,14 @@
   }
 
   function ensureTeamButton() {
-    const head = document.querySelector('#screen-team .team-panel .map-head');
-    if (!head || head.querySelector('.pcie-import-btn')) return;
-    const btn = makeImportButton('team');
-    const sum = head.querySelector('#team-sum');
-    if (sum && sum.parentElement === head) head.insertBefore(btn, sum);
-    else head.appendChild(btn);
+    // Several team panels can be open at once (main team screen, Block Boss modal).
+    $all('#screen-team .team-panel .map-head').forEach(head => {
+      if (head.querySelector('.pcie-import-btn')) return;
+      const btn = makeImportButton('team');
+      const sum = head.querySelector('#team-sum');
+      if (sum && sum.parentElement === head) head.insertBefore(btn, sum);
+      else head.appendChild(btn);
+    });
   }
 
   function ensureEventButton() {
@@ -1085,8 +1171,19 @@
     ui.importBtn.textContent = plan.okCount ? ('导入 ' + plan.okCount + ' 只') : '导入队伍';
   }
 
+  function teamSearchInput() {
+    const ctx = teamContext();
+    let node = ctx ? ctx.host : null;
+    while (node && node !== document.body) {
+      const input = node.querySelector('.pc-search input, input.pc-search, input[placeholder*="搜索"], input[placeholder*="Search"], input[placeholder*="search"]');
+      if (input) return input;
+      node = node.parentElement;
+    }
+    return document.querySelector('#pc-search');
+  }
+
   function setTeamSearch(query) {
-    const input = document.querySelector('#pc-search');
+    const input = teamSearchInput();
     if (!input) return;
     if (input.value !== query) {
       input.value = query;
@@ -1101,8 +1198,8 @@
     input.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
-  function findCellIn(containerSelector, uid) {
-    const root = document.querySelector(containerSelector);
+  function findCellIn(container, uid) {
+    const root = typeof container === 'string' ? document.querySelector(container) : container;
     if (!root) return null;
     const target = String(uid);
     const cells = root.querySelectorAll('.pc-cell');
@@ -1138,9 +1235,36 @@
       if (shiny && shiny.classList.contains('on')) { shiny.click(); await sleep(70); }
       const fav = document.querySelector('#pc-fav, #pc-favorite');
       if (fav && (fav.classList.contains('on') || fav.getAttribute('aria-pressed') === 'true')) { fav.click(); await sleep(70); }
+      // The Block Boss modal keeps its own filters and search box.
+      const ctx = teamContext();
+      if (ctx && ctx.host && ctx.host.id !== 'team-slots') {
+        await clearScopeFilters(ctx);
+      }
       setTeamSearch('');
       await sleep(90);
     })();
+  }
+
+  async function clearScopeFilters(ctx) {
+    const root = ctx && ctx.host ? ctx.host.closest('.collection-controls') || ctx.host.parentElement : null;
+    if (!root) return;
+    let clr = root.querySelector('.sf-clr[data-clr="*"]');
+    let opened = false;
+    if (!clr) {
+      const toggle = root.querySelector('.sf-f');
+      if (toggle) { toggle.click(); opened = true; await sleep(140); clr = root.querySelector('.sf-clr[data-clr="*"]'); }
+    }
+    if (clr && !clr.disabled) { clr.click(); await sleep(90); }
+    if (opened) {
+      const toggle = root.querySelector('.sf-f');
+      if (toggle) { toggle.click(); await sleep(60); }
+    }
+    for (let i = 0; i < 8; i++) {
+      const pill = root.querySelector('.pill[data-clear]');
+      if (!pill) break;
+      pill.click();
+      await sleep(70);
+    }
   }
 
   function clearEventFilters() {
@@ -1247,7 +1371,11 @@
   }
 
   function teamFilledUids() {
-    return $all('#team-slots .slot.filled[data-uid]').map(slot => slot.dataset.uid);
+    const ctx = teamContext();
+    if (!ctx) return [];
+    return ctx.slots
+      .filter(el => el.dataset && el.dataset.uid)
+      .map(el => el.dataset.uid);
   }
 
   function eventFilledUids() {
@@ -1255,7 +1383,8 @@
   }
 
   async function dragTeamSlotToPc(slotEl) {
-    const grid = document.querySelector('#pc-grid');
+    const ctx = teamContext();
+    const grid = ctx && ctx.grid ? ctx.grid : document.querySelector('#pc-grid');
     if (!grid) return;
     const sr = slotEl.getBoundingClientRect();
     const gr = grid.getBoundingClientRect();
@@ -1267,8 +1396,10 @@
   }
 
   async function clearTeamMembers() {
-    for (let guard = 0; guard < 16; guard++) {
-      const slot = document.querySelector('#team-slots .slot.filled[data-uid]');
+    for (let guard = 0; guard < 20; guard++) {
+      const ctx = teamContext();
+      if (!ctx) return true;
+      const slot = ctx.slots.find(el => el.dataset && el.dataset.uid);
       if (!slot) return true;
       const uid = slot.dataset.uid;
       await dragTeamSlotToPc(slot);
@@ -1298,8 +1429,12 @@
     if (!cand) return { ok: false, reason: '没有可用个体' };
     const uid = String(cand.uid);
     if (teamFilledUids().indexOf(uid) !== -1) return { ok: false, reason: '已在队伍中' };
-    const maxSlots = getTeamMax();
-    if ($all('#team-slots .slot.filled').length >= maxSlots) return { ok: false, reason: '队伍已满' };
+    const ctx = teamContext();
+    if (!ctx) return { ok: false, reason: '未找到队伍界面' };
+    const maxSlots = ctx.max;
+    if (ctx.slots.filter(el => el.dataset && el.dataset.uid).length >= maxSlots) {
+      return { ok: false, reason: '队伍已满' };
+    }
 
     const queries = [String(cand.id)];
     const num = core.lookupNum(cand.id);
@@ -1307,25 +1442,32 @@
     let cell = null;
     for (const query of queries) {
       setTeamSearch(query);
-      await waitFor(() => !!findCellIn('#pc-grid', uid), IS_BOOM ? 800 : 550, 45);
-      cell = findCellIn('#pc-grid', uid);
+      await waitFor(() => !!findCellIn(ctx.grid, uid), IS_BOOM ? 800 : 550, 45);
+      cell = findCellIn(ctx.grid, uid);
       if (cell) break;
     }
     if (!cell) {
       setTeamSearch(queries[0]);
       await sleep(220);
-      const scroller = document.scrollingElement || document.documentElement;
-      const found = await scanForCell('#pc-grid', uid, scroller, 1700);
-      if (found) cell = findCellIn('#pc-grid', uid);
+      const scroller = getScroller(ctx.grid);
+      const found = await scanForCell(ctx.grid, uid, scroller, 1700);
+      if (found) cell = findCellIn(ctx.grid, uid);
     }
-    if (!cell) return { ok: false, reason: '电脑中找不到可用个体' };
+    if (!cell) {
+      return { ok: false, reason: '电脑中找不到可用个体' };
+    }
     if (cell.classList.contains('away') || cell.classList.contains('ug-out') || cell.classList.contains('locked')) {
       return { ok: false, reason: '该宝可梦当前不可加入队伍' };
     }
 
-    const filled = $all('#team-slots .slot.filled').length;
+    const filled = ctx.slots.filter(el => el.dataset && el.dataset.uid).length;
     const mini = document.querySelector('#team-mini');
-    const container = mini && mini.classList.contains('show') ? mini : document.querySelector('#team-slots');
+    let container = ctx.host;
+    if (mini && mini.classList.contains('show')) {
+      const miniSlots = Array.from(mini.querySelectorAll(':scope > .slot'));
+      // Only use the mini bar when it mirrors the same roster.
+      if (miniSlots.length && miniSlots.length === ctx.slots.length) container = mini;
+    }
     if (!container) return { ok: false, reason: '未找到队伍空位' };
     const slots = Array.from(container.children).filter(el => el.classList.contains('slot'));
     const target = slots.length ? slots[Math.min(filled, slots.length - 1)] : container;
@@ -1333,7 +1475,12 @@
     const cr = cell.getBoundingClientRect();
     const tr = target.getBoundingClientRect();
     await dragPointer(cell, cr.left + cr.width / 2, cr.top + cr.height / 2, tr.left + tr.width / 2, tr.top + tr.height / 2);
-    const added = await waitFor(() => teamFilledUids().indexOf(uid) !== -1, IS_BOOM ? 1900 : 950, 45);
+    let added = await waitFor(() => teamFilledUids().indexOf(uid) !== -1, IS_BOOM ? 1900 : 950, 45);
+    if (!added) {
+      // Some rosters (e.g. the Block Boss team) add on click instead of drag.
+      try { await clickPointerElement(cell); } catch (e) { /* ignore */ }
+      added = await waitFor(() => teamFilledUids().indexOf(uid) !== -1, 900, 45);
+    }
     if (!added) return { ok: false, reason: '游戏未接受（可能受队伍规则限制）' };
     if (IS_BOOM) await sleep(70);
     return { ok: true };
