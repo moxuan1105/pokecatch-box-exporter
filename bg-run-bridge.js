@@ -10,6 +10,7 @@
   var last = null;
   var port = null;
   var bridgeReady = false;
+  var retryTimer = null;
 
   function postToPage(data) {
     try {
@@ -22,12 +23,23 @@
     postToPage({ type: 'transport', status: bridgeReady ? 'ready' : 'failed' });
   }
 
+  function scheduleReconnect() {
+    if (retryTimer) return;
+    retryTimer = setTimeout(function () {
+      retryTimer = null;
+      connectPort();
+    }, 1000);
+  }
+
   function connectPort() {
     if (port) return;
     try {
       port = chrome.runtime.connect({ name: 'pcie-bg-run' });
     } catch (e) {
+      port = null;
+      bridgeReady = false;
       announceTransport();
+      scheduleReconnect();
       return;
     }
     port.onMessage.addListener(function (msg) {
@@ -41,6 +53,7 @@
       port = null;
       bridgeReady = false;
       announceTransport();
+      scheduleReconnect();
     });
   }
 

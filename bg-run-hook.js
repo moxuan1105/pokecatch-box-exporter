@@ -30,44 +30,15 @@
   var nativeAnimate = elementProto && elementProto.animate;
 
   var enabled = false;
-  var worker = null;
-  var workerFailed = false;
-  var workerEntries = new Map();
-  var nextWorkerId = -1;
   var bridgeReady = false;
-  var transport = null; // 'worker' | 'bridge'
   var connectSent = false;
+  var timerEntries = new Map();
+  var nextTimerId = -1;
 
   var rafCallbacks = new Map();
   var rafTickerId = null;
   var nextRafHandle = -1000000000;
   var pendingAnims = new Set();
-
-  var WORKER_CODE = [
-    'var timers = new Map();',
-    'self.onmessage = function (event) {',
-    '  var data = event.data || {};',
-    '  if (data.type === "schedule") {',
-    '    var id = data.id;',
-    '    if (timers.has(id)) return;',
-    '    var ms = Number(data.ms);',
-    '    if (!isFinite(ms) || ms < 0) ms = 0;',
-    '    if (data.interval) {',
-    '      var iv = setInterval(function () { self.postMessage({ type: "tick", id: id }); }, Math.max(1, ms));',
-    '      timers.set(id, { kind: "interval", handle: iv });',
-    '    } else {',
-    '      var to = setTimeout(function () { timers.delete(id); self.postMessage({ type: "tick", id: id }); }, ms);',
-    '      timers.set(id, { kind: "timeout", handle: to });',
-    '    }',
-    '  } else if (data.type === "clear") {',
-    '    var t = timers.get(data.id);',
-    '    if (t) {',
-    '      timers.delete(data.id);',
-    '      if (t.kind === "interval") clearInterval(t.handle); else clearTimeout(t.handle);',
-    '    }',
-    '  }',
-    '};'
-  ].join('\n');
 
   function nativeIsHidden() {
     try {
@@ -85,55 +56,9 @@
     }
   }
 
-  function onWorkerMessage(event) {
-    var data = event.data || {};
-    if (data.type !== 'tick') return;
-    var entry = workerEntries.get(data.id);
-    if (!entry) return;
-    if (entry.kind === 'timeout') workerEntries.delete(data.id);
-    if (entry.kind === 'raf') {
-      flushRaf();
-      return;
-    }
-    try {
-      entry.fn.apply(root, entry.args || []);
-    } catch (err) {
-      reportError(err);
-    }
-  }
-
-  function ensureWorker() {
-    if (worker) return worker;
-    if (workerFailed) return null;
-    if (typeof Worker !== 'function') {
-      workerFailed = true;
-      return null;
-    }
-    var urls = [];
-    try {
-      urls.push(URL.createObjectURL(new Blob([WORKER_CODE], { type: 'application/javascript' })));
-    } catch (e) { /* ignore */ }
-    try {
-      urls.push('data:application/javascript;charset=utf-8,' + encodeURIComponent(WORKER_CODE));
-    } catch (e) { /* ignore */ }
-    for (var i = 0; i < urls.length && !worker; i++) {
-      try {
-        var w = new Worker(urls[i]);
-        w.onmessage = onWorkerMessage;
-        w.onerror = function () {
-          if (worker === w) {
-            worker = null;
-            workerFailed = true;
-          }
-          try { w.terminate(); } catch (e) { /* ignore */ }
-        };
-        worker = w;
-      } catch (e) { /* try next source */ }
-    }
-    if (!worker) workerFailed = true;
-    return worker;
-  }
-
+  // Timers run in the extension service worker: the page CSP forbids
+  // blob:/data: workers (worker-src 'self') and background tabs throttle
+  // their own timers, so the service worker is the only reliable clock.
   function postBridge(msg) {
     try {
       msg.__pcieBgRun = true;
@@ -150,67 +75,52 @@
     postBridge({ type: 'connect' });
   }
 
-  function selectTransport() {
-    if (transport === 'bridge' && bridgeReady) return 'bridge';
-    if (transport === 'worker' && worker) return 'worker';
-    if (bridgeReady) {
-      transport = 'bridge';
-      return 'bridge';
-    }
-    if (!workerFailed && ensureWorker()) {
-      transport = 'worker';
-      return 'worker';
-    }
-    requestBridge();
-    return null;
-  }
-
-  function scheduleWorker(fn, ms, args, kind, interval) {
-    var mode = selectTransport();
-    if (!mode) return null;
+  function scheduleTimer(fn, ms, args, kind, interval) {
+    if (!bridgeReady) return null;
     var value = Number(ms);
     if (!isFinite(value) || value < 0) value = 0;
     if (value > 2147483647) value = 2147483647;
-    var id = nextWorkerId--;
-    var entry = { kind: kind, fn: fn, args: args || [], ms: value, interval: !!interval };
-    workerEntries.set(id, entry);
-    if (mode === 'bridge') {
-      if (!postBridge({ type: 'schedule', id: id, ms: value, interval: !!interval })) {
-        workerEntries.delete(id);
-        return null;
-      }
-      return id;
-    }
-    try {
-      worker.postMessage({ type: 'schedule', id: id, ms: value, interval: !!interval });
-    } catch (e) {
-      workerEntries.delete(id);
+    var id = nextTimerId--;
+    timerEntries.set(id, { kind: kind, fn: fn, args: args || [], ms: value, interval: !!interval });
+    if (!postBridge({ type: 'schedule', id: id, ms: value, interval: !!interval })) {
+      timerEntries.delete(id);
       return null;
     }
     return id;
   }
 
-  function clearWorker(id) {
-    if (!workerEntries.has(id)) return false;
-    workerEntries.delete(id);
-    if (transport === 'bridge' || !worker) {
-      postBridge({ type: 'clear', id: id });
-    } else {
-      try { worker.postMessage({ type: 'clear', id: id }); } catch (e) { /* ignore */ }
-    }
+  function clearTimer(id) {
+    if (!timerEntries.has(id)) return false;
+    timerEntries.delete(id);
+    postBridge({ type: 'clear', id: id });
     if (id === rafTickerId) rafTickerId = null;
     return true;
   }
 
+  function onTick(data) {
+    var entry = timerEntries.get(data.id);
+    if (!entry) return;
+    if (entry.kind === 'timeout') timerEntries.delete(data.id);
+    if (entry.kind === 'raf') {
+      flushRaf();
+      return;
+    }
+    try {
+      entry.fn.apply(root, entry.args || []);
+    } catch (err) {
+      reportError(err);
+    }
+  }
+
   function ensureRafTicker() {
-    if (rafTickerId != null && workerEntries.has(rafTickerId)) return;
-    rafTickerId = scheduleWorker(null, 16, [], 'raf', true);
+    if (rafTickerId != null && timerEntries.has(rafTickerId)) return;
+    rafTickerId = scheduleTimer(null, 16, [], 'raf', true);
   }
 
   function flushRaf() {
     if (!rafCallbacks.size) {
       if (rafTickerId != null) {
-        clearWorker(rafTickerId);
+        clearTimer(rafTickerId);
         rafTickerId = null;
       }
       return;
@@ -227,7 +137,7 @@
       }
     }
     if (!rafCallbacks.size && rafTickerId != null) {
-      clearWorker(rafTickerId);
+      clearTimer(rafTickerId);
       rafTickerId = null;
     }
   }
@@ -239,7 +149,7 @@
       var delay = Number(args[1]);
       if (typeof fn !== 'function') return Reflect.apply(target, root, args);
       var extra = args.length > 2 ? Array.prototype.slice.call(args, 2) : [];
-      var id = scheduleWorker(fn, isFinite(delay) && delay > 0 ? delay : 0, extra, 'timeout', false);
+      var id = scheduleTimer(fn, isFinite(delay) && delay > 0 ? delay : 0, extra, 'timeout', false);
       if (id == null) return Reflect.apply(target, root, args);
       return id;
     }
@@ -252,7 +162,7 @@
       var delay = Number(args[1]);
       if (typeof fn !== 'function') return Reflect.apply(target, root, args);
       var extra = args.length > 2 ? Array.prototype.slice.call(args, 2) : [];
-      var id = scheduleWorker(fn, isFinite(delay) && delay > 0 ? delay : 0, extra, 'interval', true);
+      var id = scheduleTimer(fn, isFinite(delay) && delay > 0 ? delay : 0, extra, 'interval', true);
       if (id == null) return Reflect.apply(target, root, args);
       return id;
     }
@@ -260,8 +170,8 @@
 
   function clearTimerApply(target, thisArg, args) {
     var id = args[0];
-    if (typeof id === 'number' && id < 0 && workerEntries.has(id)) {
-      clearWorker(id);
+    if (typeof id === 'number' && id < 0 && timerEntries.has(id)) {
+      clearTimer(id);
       return;
     }
     Reflect.apply(target, root, args);
@@ -273,7 +183,7 @@
   var rafProxy = new Proxy(nativeRAF, {
     apply: function (target, thisArg, args) {
       var cb = args[0];
-      if (!enabled || typeof cb !== 'function' || !ensureWorker()) {
+      if (!enabled || typeof cb !== 'function' || !bridgeReady) {
         return Reflect.apply(target, root, [cb]);
       }
       var id = nextRafHandle--;
@@ -289,7 +199,7 @@
       if (typeof id === 'number' && id <= -1000000000) {
         rafCallbacks.delete(id);
         if (!rafCallbacks.size && rafTickerId != null) {
-          clearWorker(rafTickerId);
+          clearTimer(rafTickerId);
           rafTickerId = null;
         }
         return;
@@ -387,7 +297,7 @@
   function cancelPendingAnimations() {
     pendingAnims.forEach(function (entry) {
       if (entry.timer != null) {
-        clearWorker(entry.timer);
+        clearTimer(entry.timer);
         entry.timer = null;
       }
       entry.done = true;
@@ -400,18 +310,17 @@
     if (!animFinishedDesc || !animFinishedDesc.get) return;
     var ms = animationMs(options);
     if (ms == null) return;
-    if (!ensureWorker()) return;
     var entry = { timer: null, done: false };
     var settle = function () {
       if (entry.done) return;
       entry.done = true;
       if (entry.timer != null) {
-        clearWorker(entry.timer);
+        clearTimer(entry.timer);
         entry.timer = null;
       }
       pendingAnims.delete(entry);
     };
-    entry.timer = scheduleWorker(function () {
+    entry.timer = scheduleTimer(function () {
       entry.timer = null;
       if (entry.done) return;
       try { completeAnimation(anim); } catch (e) { /* ignore */ }
@@ -511,22 +420,21 @@
     var data = event.data;
     if (!data || data.__pcieBgRun !== true) return;
     if (data.type === 'tick') {
-      onWorkerMessage({ data: data });
+      onTick(data);
     } else if (data.type === 'transport') {
       if (data.status === 'ready') {
+        var wasReady = bridgeReady;
         bridgeReady = true;
-        transport = 'bridge';
-        if (worker) {
-          try { worker.terminate(); } catch (e) { /* ignore */ }
-          worker = null;
+        connectSent = true;
+        if (!wasReady) {
+          // Re-arm every pending timer after a reconnect.
+          timerEntries.forEach(function (entry, id) {
+            postBridge({ type: 'schedule', id: id, ms: entry.ms, interval: entry.interval });
+          });
         }
-        workerEntries.forEach(function (entry, id) {
-          postBridge({ type: 'schedule', id: id, ms: entry.ms, interval: entry.interval });
-        });
       } else if (data.status === 'failed') {
         bridgeReady = false;
         connectSent = false;
-        if (transport === 'bridge') transport = null;
       }
     }
   });
@@ -537,15 +445,11 @@
   requestBridge();
 
   root.__pcieBgRunHook = {
-    version: 3,
+    version: 4,
     get enabled() { return enabled; },
-    get workerReady() { return !!(worker || bridgeReady); },
-    get transport() { return transport; }
+    get workerReady() { return bridgeReady; },
+    get transport() { return bridgeReady ? 'bridge' : 'none'; }
   };
-
-  window.addEventListener('pcie-bg-run-state', function () {
-    setEnabled(readFlagFromDom());
-  });
 
   var lastTimeline = null;
   var frozenTicks = 0;
