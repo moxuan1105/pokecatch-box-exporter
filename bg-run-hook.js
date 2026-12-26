@@ -34,6 +34,9 @@
   var workerFailed = false;
   var workerEntries = new Map();
   var nextWorkerId = -1;
+  var bridgeReady = false;
+  var transport = null; // 'worker' | 'bridge'
+  var connectSent = false;
 
   var rafCallbacks = new Map();
   var rafTickerId = null;
@@ -131,16 +134,55 @@
     return worker;
   }
 
+  function postBridge(msg) {
+    try {
+      msg.__pcieBgRun = true;
+      window.postMessage(msg, '*');
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function requestBridge() {
+    if (connectSent) return;
+    connectSent = true;
+    postBridge({ type: 'connect' });
+  }
+
+  function selectTransport() {
+    if (transport === 'bridge' && bridgeReady) return 'bridge';
+    if (transport === 'worker' && worker) return 'worker';
+    if (bridgeReady) {
+      transport = 'bridge';
+      return 'bridge';
+    }
+    if (!workerFailed && ensureWorker()) {
+      transport = 'worker';
+      return 'worker';
+    }
+    requestBridge();
+    return null;
+  }
+
   function scheduleWorker(fn, ms, args, kind, interval) {
-    var w = ensureWorker();
-    if (!w) return null;
+    var mode = selectTransport();
+    if (!mode) return null;
     var value = Number(ms);
     if (!isFinite(value) || value < 0) value = 0;
     if (value > 2147483647) value = 2147483647;
     var id = nextWorkerId--;
-    workerEntries.set(id, { kind: kind, fn: fn, args: args || [] });
+    var entry = { kind: kind, fn: fn, args: args || [], ms: value, interval: !!interval };
+    workerEntries.set(id, entry);
+    if (mode === 'bridge') {
+      if (!postBridge({ type: 'schedule', id: id, ms: value, interval: !!interval })) {
+        workerEntries.delete(id);
+        return null;
+      }
+      return id;
+    }
     try {
-      w.postMessage({ type: 'schedule', id: id, ms: value, interval: !!interval });
+      worker.postMessage({ type: 'schedule', id: id, ms: value, interval: !!interval });
     } catch (e) {
       workerEntries.delete(id);
       return null;
@@ -151,7 +193,9 @@
   function clearWorker(id) {
     if (!workerEntries.has(id)) return false;
     workerEntries.delete(id);
-    if (worker) {
+    if (transport === 'bridge' || !worker) {
+      postBridge({ type: 'clear', id: id });
+    } else {
       try { worker.postMessage({ type: 'clear', id: id }); } catch (e) { /* ignore */ }
     }
     if (id === rafTickerId) rafTickerId = null;
@@ -462,23 +506,72 @@
     }
   }
 
+  window.addEventListener('message', function (event) {
+    if (event.source !== window) return;
+    var data = event.data;
+    if (!data || data.__pcieBgRun !== true) return;
+    if (data.type === 'tick') {
+      onWorkerMessage({ data: data });
+    } else if (data.type === 'transport') {
+      if (data.status === 'ready') {
+        bridgeReady = true;
+        transport = 'bridge';
+        if (worker) {
+          try { worker.terminate(); } catch (e) { /* ignore */ }
+          worker = null;
+        }
+        workerEntries.forEach(function (entry, id) {
+          postBridge({ type: 'schedule', id: id, ms: entry.ms, interval: entry.interval });
+        });
+      } else if (data.status === 'failed') {
+        bridgeReady = false;
+        connectSent = false;
+        if (transport === 'bridge') transport = null;
+      }
+    }
+  });
+
   installVisibilitySpoof();
   installTimerWrappers();
   enabled = readFlagFromDom();
+  requestBridge();
 
   root.__pcieBgRunHook = {
-    version: 2,
+    version: 3,
     get enabled() { return enabled; },
-    get workerReady() { return !!worker; }
+    get workerReady() { return !!(worker || bridgeReady); },
+    get transport() { return transport; }
   };
 
   window.addEventListener('pcie-bg-run-state', function () {
     setEnabled(readFlagFromDom());
   });
 
+  var lastTimeline = null;
+  var frozenTicks = 0;
   try {
     nativeSetInterval.call(root, function () {
       setEnabled(readFlagFromDom());
+      if (!enabled) {
+        lastTimeline = null;
+        frozenTicks = 0;
+        return;
+      }
+      var timelineTime = 0;
+      try {
+        timelineTime = document.timeline ? document.timeline.currentTime : 0;
+      } catch (e) { /* ignore */ }
+      if (timelineTime == null) timelineTime = 0;
+      if (timelineTime === lastTimeline) {
+        frozenTicks++;
+        if (frozenTicks >= 2) {
+          finishRunningAnimations();
+          if (nativeIsHidden()) notifyVisibility();
+        }
+      } else {
+        lastTimeline = timelineTime;
+        frozenTicks = 0;
+      }
     }, 250);
   } catch (e) { /* ignore */ }
 })();
