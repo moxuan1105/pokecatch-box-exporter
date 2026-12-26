@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PokeCatch Box 导出</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="header">
+    <img src="icons/icon48.png" alt="" width="36" height="36">
+    <div>
+      <h1>PokeCatch Box 导出</h1>
+      <p>Box 导出 · 快速导入队伍 · 后台推进 · 快捷 +1</p>
+    </div>
+  </header>
+
+  <main>
+    <section id="loading" class="panel loading" role="status">
+      <span class="spinner" aria-hidden="true"></span>
+      <p>正在读取游戏存档…</p>
+    </section>
+
+    <section id="notice" class="panel notice" hidden>
+      <strong id="notice-title"></strong>
+      <p id="notice-text"></p>
+      <ul id="notice-steps" class="steps"></ul>
+    </section>
+
+    <section id="content" hidden>
+      <div class="summary-card">
+        <div class="total">
+          <strong id="stat-total">0</strong>
+          <span>只宝可梦</span>
+        </div>
+        <div class="chips">
+          <span class="chip shiny">★ 异色 <b id="stat-shiny">0</b></span>
+          <span class="chip">地下通道 <b id="stat-under">0</b></span>
+          <span class="chip">培育屋 <b id="stat-daycare">0</b></span>
+        </div>
+        <p id="underground-line" class="underground-line" hidden></p>
+      </div>
+
+      <button id="export-box" class="btn primary" type="button">导出 Box JSON</button>
+      <div class="btn-row">
+        <button id="copy-json" class="btn" type="button">复制 JSON</button>
+        <button id="backup-save" class="btn" type="button">备份完整存档</button>
+      </div>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+      <p class="hint">导出的 <code>pokecatch-box.json</code> 可在攻略站「我的 Box」页面导入。文件只在本机生成，不会上传。</p>
+    </section>
+
+    <p id="error" class="error" role="alert" hidden></p>
+
+    <section class="setting-card" aria-label="被遮挡时继续推进地图">
+      <div class="setting-copy">
+        <strong>被遮挡 / 后台时继续推进地图</strong>
+        <p>切到其他标签页、最小化窗口或被其他窗口遮挡时，冒险界面仍按正常速度自动推进。请先停留在冒险界面并保持自动战斗开启。</p>
+        <small id="bg-run-hint" class="setting-hint" role="status" aria-live="polite"></small>
+      </div>
+      <label class="switch" title="开启 / 关闭">
+        <input id="bg-run-toggle" type="checkbox" role="switch" aria-label="被遮挡时继续推进地图">
+        <span class="switch-track" aria-hidden="true"></span>
+      </label>
+    </section>
+
+    <section class="setting-card" aria-label="队伍电脑列表快捷 +1 基础形态">
+      <div class="setting-copy">
+        <strong>列表快捷「+1 基础形态」</strong>
+        <p>在队伍/电脑界面的每只普通形态（非超级进化、非异色/传说）宝可梦卡片右上角显示「+1」快捷按钮，点一下即可开启或关闭该家族的「+1 基础形态」，无需打开详情页。</p>
+        <small id="plus-one-hint" class="setting-hint" role="status" aria-live="polite"></small>
+      </div>
+      <label class="switch" title="开启 / 关闭">
+        <input id="plus-one-toggle" type="checkbox" role="switch" aria-label="列表快捷 +1 基础形态">
+        <span class="switch-track" aria-hidden="true"></span>
+      </label>
+    </section>
+
+    <section id="plus-all-card" class="setting-card" aria-label="是否显示一键 +1 按钮">
+      <div class="setting-copy">
+        <strong>显示「全部 +1」一键按钮</strong>
+        <p>在队伍标题栏显示「全部 +1」按钮：点一下即可为所有符合条件的普通形态宝可梦开启家族的「+1 基础形态」。与上方「列表快捷 +1 基础形态」相互独立，可单独开启或关闭。</p>
+        <small id="plus-all-hint" class="setting-hint" role="status" aria-live="polite"></small>
+      </div>
+      <label class="switch" title="开启 / 关闭">
+        <input id="plus-all-toggle" type="checkbox" role="switch" aria-label="显示一键 +1 按钮">
+        <span class="switch-track" aria-hidden="true"></span>
+      </label>
+    </section>
+  </main>
+
+  <footer class="footer">
+    Box 导出与备份只读取 PokeCatch 本机 <code>gachamon-save-v1</code>；队伍导入与 +1 / 全部 +1 通过游戏界面完成，不会直接改写存档。Poke'Boom 支持导入队伍与快捷 +1。
+  </footer>
+
+  <script src="box.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

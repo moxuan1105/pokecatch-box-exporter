@@ -1,0 +1,1696 @@
+(function () {
+  'use strict';
+
+  const core = globalThis.PokeCatchTeamCore;
+  if (!core) return;
+  const SAVE_KEY = 'gachamon-save-v1';
+  const HOST_ID = 'pcie-root';
+  const STYLE_ID = 'pcie-page-style';
+  const IS_BOOM = /(^|\.)pokeboom-online\.club$/i.test(location.hostname);
+  const BOOM_DB = 'pokeboom-local-first-v1';
+  let pointerSeq = 42000;
+
+  let rootHost = null;
+  let shadow = null;
+  let ui = null;
+  let dialog = null;
+  let toastTimer = 0;
+  let previewTimer = 0;
+  let plusOne = false;
+  let plusAll = true;
+  let plusOneBusy = false;
+  let saveCacheRaw = null;
+  let saveCache = null;
+  let dexInfoCache = null;
+  let pbSaveCache = null;
+  let pbSaveAt = 0;
+  let pbSaveRefreshing = null;
+  let pbSaveError = null;
+  let pbRootOverride = new Map();
+
+  const SHADOW_CSS = `
+    :host {
+      --pcie-panel: #1a2236;
+      --pcie-panel2: #222d47;
+      --pcie-line: #364561;
+      --pcie-ink: #eef4ff;
+      --pcie-muted: #a6b8d2;
+      --pcie-input: #0f1627;
+      --pcie-accent: #ffcf4a;
+      --pcie-accent-ink: #1c2433;
+      --pcie-accent-shadow: #b78a1d;
+      --pcie-ok: #66e3aa;
+      --pcie-err: #ff8a8a;
+      --pcie-warn: #ffc56e;
+      --pcie-overlay: rgba(4, 8, 18, .64);
+      --pcie-shadow: 0 24px 70px rgba(0, 0, 0, .58);
+      font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    :host-context(html[data-theme="light"]) {
+      --pcie-panel: #ffffff;
+      --pcie-panel2: #eef4fa;
+      --pcie-line: #c9d8e8;
+      --pcie-ink: #17324a;
+      --pcie-muted: #5c738b;
+      --pcie-input: #ffffff;
+      --pcie-accent: #ffca2c;
+      --pcie-accent-ink: #1b2a3c;
+      --pcie-accent-shadow: #c39110;
+      --pcie-ok: #0d7a55;
+      --pcie-err: #c0352b;
+      --pcie-warn: #9a5a00;
+      --pcie-overlay: rgba(15, 35, 60, .42);
+      --pcie-shadow: 0 24px 70px rgba(20, 45, 75, .3);
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    .pcie-overlay {
+      position: absolute; inset: 0; z-index: 1; display: flex; align-items: center; justify-content: center;
+      padding: 16px; background: var(--pcie-overlay); pointer-events: auto;
+    }
+    .pcie-panel {
+      width: 560px; max-width: 100%; max-height: min(86vh, 740px); display: flex; flex-direction: column;
+      background: var(--pcie-panel); color: var(--pcie-ink); border: 1px solid var(--pcie-line);
+      border-radius: 16px; box-shadow: var(--pcie-shadow); overflow: hidden; outline: none;
+    }
+    .pcie-head {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+      padding: 16px 18px 13px; border-bottom: 1px solid var(--pcie-line);
+    }
+    .pcie-head h2 { margin: 0; font-size: 18px; line-height: 1.3; font-weight: 800; letter-spacing: .2px; }
+    .pcie-context { margin: 4px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--pcie-muted); }
+    .pcie-x {
+      flex: none; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center;
+      border: 1px solid var(--pcie-line); border-radius: 9px; background: transparent; color: var(--pcie-muted);
+      font: inherit; font-size: 14px; line-height: 1; cursor: pointer;
+    }
+    .pcie-x:hover { color: var(--pcie-ink); border-color: var(--pcie-accent); }
+    .pcie-x:focus-visible, .pcie-btn:focus-visible, .pcie-input:focus-visible { outline: 2px solid var(--pcie-accent); outline-offset: 2px; }
+    .pcie-body { padding: 14px 18px 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+    .pcie-help { margin: 0; font-size: 12px; line-height: 1.6; color: var(--pcie-muted); }
+    .pcie-help b { color: var(--pcie-ink); font-weight: 700; }
+    .pcie-input {
+      width: 100%; min-height: 92px; max-height: 210px; resize: vertical; display: block;
+      padding: 10px 12px; border-radius: 10px; border: 1px solid var(--pcie-line);
+      background: var(--pcie-input); color: var(--pcie-ink);
+      font: 13.5px/1.6 ui-monospace, SFMono-Regular, Consolas, "PingFang SC", "Microsoft YaHei", monospace;
+    }
+    .pcie-input::placeholder { color: var(--pcie-muted); opacity: .72; }
+    .pcie-summary { margin: 0; min-height: 18px; font-size: 12.5px; font-weight: 650; color: var(--pcie-muted); }
+    .pcie-list { display: flex; flex-direction: column; gap: 6px; }
+    .pcie-row {
+      display: flex; align-items: center; gap: 10px; padding: 7px 10px 7px 8px;
+      border-radius: 10px; background: var(--pcie-panel2); border: 1px solid transparent;
+    }
+    .pcie-row.unrecognized, .pcie-row.missing, .pcie-row.used, .pcie-row.failed { border-color: color-mix(in srgb, var(--pcie-err) 42%, transparent); }
+    .pcie-row.over { border-color: color-mix(in srgb, var(--pcie-warn) 42%, transparent); }
+    .pcie-thumb {
+      position: relative; flex: none; width: 42px; height: 42px; border-radius: 10px; overflow: hidden;
+      display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--pcie-line);
+      background: color-mix(in srgb, var(--pcie-ink) 8%, transparent);
+      color: var(--pcie-muted); font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums;
+    }
+    .pcie-thumb img {
+      position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; padding: 1px;
+      image-rendering: pixelated; background: var(--pcie-panel2);
+    }
+    .pcie-row-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+    .pcie-row-main b { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pcie-row-main small { font-size: 11.5px; line-height: 1.45; color: var(--pcie-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pcie-status { flex: none; max-width: 46%; text-align: right; font-size: 11.5px; font-weight: 700; line-height: 1.35; color: var(--pcie-ok); }
+    .pcie-row.unrecognized .pcie-status, .pcie-row.missing .pcie-status, .pcie-row.used .pcie-status,
+    .pcie-row.failed .pcie-status { color: var(--pcie-err); }
+    .pcie-row.failed .pcie-row-main small { color: var(--pcie-err); }
+    .pcie-row.over .pcie-status { color: var(--pcie-warn); }
+    .pcie-row.imported .pcie-status { color: var(--pcie-ok); }
+    .pcie-foot { padding: 12px 18px 16px; border-top: 1px solid var(--pcie-line); display: flex; flex-direction: column; gap: 9px; }
+    .pcie-result { margin: 0; font-size: 12.5px; line-height: 1.5; font-weight: 650; color: var(--pcie-muted); }
+    .pcie-result:empty { display: none; }
+    .pcie-result.error { color: var(--pcie-err); }
+    .pcie-result.ok { color: var(--pcie-ok); }
+    .pcie-actions { display: flex; justify-content: flex-end; gap: 10px; }
+    .pcie-btn {
+      font: inherit; font-size: 13.5px; font-weight: 750; min-height: 38px; padding: 8px 16px;
+      border-radius: 9px; border: 1px solid var(--pcie-line); background: transparent; color: var(--pcie-ink);
+      cursor: pointer; white-space: nowrap;
+    }
+    .pcie-btn:hover { border-color: var(--pcie-accent); }
+    .pcie-btn.primary {
+      background: var(--pcie-accent); border-color: var(--pcie-accent); color: var(--pcie-accent-ink);
+      box-shadow: 0 3px 0 var(--pcie-accent-shadow);
+    }
+    .pcie-btn.primary:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 var(--pcie-accent-shadow); }
+    .pcie-btn:disabled { opacity: .5; cursor: default; box-shadow: none; }
+    .pcie-toast {
+      position: absolute; left: 50%; bottom: 30px; transform: translateX(-50%); z-index: 2;
+      max-width: calc(100vw - 32px); padding: 11px 18px; border-radius: 999px; text-align: center;
+      background: var(--pcie-panel); color: var(--pcie-ink); border: 1px solid var(--pcie-accent);
+      box-shadow: 0 12px 34px rgba(0, 0, 0, .38); font-size: 13.5px; font-weight: 750; line-height: 1.4;
+      pointer-events: none;
+    }
+    @media (max-width: 560px) {
+      .pcie-overlay { padding: 10px; align-items: flex-end; }
+      .pcie-panel { max-height: 88vh; border-radius: 14px; }
+      .pcie-head { padding: 13px 14px 11px; }
+      .pcie-body { padding: 12px 14px 8px; }
+      .pcie-foot { padding: 10px 14px 13px; }
+      .pcie-head h2 { font-size: 16.5px; }
+    }
+  `;
+
+  const SHADOW_HTML = `
+    <div class="pcie-overlay" hidden>
+      <div class="pcie-panel" role="dialog" aria-modal="true" aria-labelledby="pcie-title">
+        <header class="pcie-head">
+          <div>
+            <h2 id="pcie-title">快速导入队伍</h2>
+            <p class="pcie-context"></p>
+          </div>
+          <button class="pcie-x" type="button" aria-label="关闭" title="关闭">✕</button>
+        </header>
+        <div class="pcie-body">
+          <p class="pcie-help">粘贴队伍文本后自动匹配：名称用 <b>/</b>、<b>、</b>、<b>,</b> 或换行分隔，支持中文/英文名或图鉴编号，可带 <b>(… Lv.100 · R3 · 闪)</b> 说明。导入会从电脑中按强弱自动挑选对应宝可梦并替换当前队伍。</p>
+          <textarea class="pcie-input" spellcheck="false" autocomplete="off" aria-label="队伍文本" placeholder="例：妙蛙花 / 喷火龙 / 水箭龟 / 皮卡丘 (Lv.100 · R3 · 闪) / 洛托姆 (清洗形态) / 超梦"></textarea>
+          <p class="pcie-summary" role="status" aria-live="polite"></p>
+          <div class="pcie-list"></div>
+        </div>
+        <footer class="pcie-foot">
+          <p class="pcie-result" role="status" aria-live="polite"></p>
+          <div class="pcie-actions">
+            <button class="pcie-btn" type="button" data-act="cancel">取消</button>
+            <button class="pcie-btn primary" type="button" data-act="import" disabled>导入队伍</button>
+          </div>
+        </footer>
+      </div>
+    </div>
+    <div class="pcie-toast" hidden></div>
+  `;
+
+  function sleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  async function waitFor(fn, timeout, interval) {
+    const deadline = Date.now() + (timeout || 1000);
+    const step = interval || 50;
+    while (Date.now() < deadline) {
+      try {
+        if (fn()) return true;
+      } catch (e) { /* keep polling */ }
+      await sleep(step);
+    }
+    try { return !!fn(); } catch (e) { return false; }
+  }
+
+  function $(selector, rootEl) {
+    return (rootEl || document).querySelector(selector);
+  }
+
+  function $all(selector, rootEl) {
+    return Array.from((rootEl || document).querySelectorAll(selector));
+  }
+
+  function errText(err) {
+    return String((err && err.message) || err || '未知错误');
+  }
+
+  function readSave() {
+    if (IS_BOOM) {
+      if (pbSaveCache) return { save: pbSaveCache };
+      return { error: pbSaveError === 'BAD_SAVE' ? 'BAD_SAVE' : 'NO_SAVE' };
+    }
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return { error: 'NO_SAVE' };
+      const save = JSON.parse(raw);
+      if (!save || !Array.isArray(save.mons)) return { error: 'BAD_SAVE' };
+      return { save: save };
+    } catch (e) {
+      return { error: 'BAD_SAVE' };
+    }
+  }
+
+  function pbReadGame() {
+    return new Promise((resolve, reject) => {
+      let req;
+      try { req = indexedDB.open(BOOM_DB); } catch (e) { reject(e); return; }
+      req.onerror = () => reject(req.error || new Error('IDB_OPEN'));
+      req.onsuccess = () => {
+        const db = req.result;
+        let done = false;
+        const finish = (value, err) => {
+          if (done) return;
+          done = true;
+          try { db.close(); } catch (e) { /* ignore */ }
+          if (err) reject(err); else resolve(value);
+        };
+        try {
+          const tx = db.transaction('records', 'readonly');
+          const cursorReq = tx.objectStore('records').openCursor();
+          cursorReq.onerror = () => finish(null, cursorReq.error || new Error('IDB_CURSOR'));
+          cursorReq.onsuccess = () => {
+            const cursor = cursorReq.result;
+            if (!cursor) { finish(null); return; }
+            const key = String(cursor.key || '');
+            const value = cursor.value;
+            if (key.indexOf('adventure:') === 0 && value && value.state &&
+              value.state.game && Array.isArray(value.state.game.mons)) {
+              finish(value.state.game);
+              return;
+            }
+            try { cursor.continue(); } catch (e) { finish(null, e); }
+          };
+        } catch (e) {
+          finish(null, e);
+        }
+      };
+    });
+  }
+
+  function normalizeBoomSave(game) {
+    const mons = [];
+    const seen = new Set();
+    (game.mons || []).forEach(raw => {
+      if (!raw || raw.uid == null || raw.id == null || raw.egg) return;
+      const uid = String(raw.uid);
+      if (seen.has(uid)) return;
+      seen.add(uid);
+      mons.push({
+        uid: uid,
+        id: Number(raw.id),
+        level: Number(raw.level) || 0,
+        rank: Number(raw.rank) || 0,
+        shiny: !!raw.shiny,
+        fav: !!(raw.favorite || raw.fav),
+        caughtAt: Number(raw.caughtAt) || 0,
+        reg: raw.reg || '',
+        lent: !!raw.lent
+      });
+    });
+    return {
+      mons: mons,
+      team: Array.isArray(game.team) ? game.team.map(String) : [],
+      keepDup: game.keepDup && typeof game.keepDup === 'object' ? game.keepDup : {},
+      under: null,
+      pension: null,
+      trades: null,
+      link: null
+    };
+  }
+
+  function refreshPbSave(force) {
+    if (!IS_BOOM) return Promise.resolve(null);
+    if (!force && pbSaveCache && Date.now() - pbSaveAt < 800) return Promise.resolve(pbSaveCache);
+    if (pbSaveRefreshing) return pbSaveRefreshing;
+    pbSaveRefreshing = (async () => {
+      try {
+        const game = await pbReadGame();
+        if (game && Array.isArray(game.mons)) {
+          pbSaveCache = normalizeBoomSave(game);
+          pbSaveAt = Date.now();
+          pbSaveError = null;
+        } else {
+          pbSaveError = 'NO_SAVE';
+        }
+      } catch (e) {
+        pbSaveError = 'BAD_SAVE';
+      } finally {
+        pbSaveRefreshing = null;
+      }
+      return pbSaveCache;
+    })();
+    return pbSaveRefreshing;
+  }
+
+  async function readSaveFresh() {
+    if (IS_BOOM) await refreshPbSave(true);
+    return readSave();
+  }
+
+  function teamScreenActive() {
+    const screen = document.getElementById('screen-team');
+    return !!(screen && screen.classList.contains('active'));
+  }
+
+  function eventPickerOpen() {
+    const pick = document.getElementById('evt-pick');
+    return !!(pick && pick.classList.contains('open'));
+  }
+
+  function getTeamMax() {
+    const slots = $all('#team-slots .slot');
+    return slots.length || 6;
+  }
+
+  function getEventMax() {
+    const slots = $all('#evt-team .slot');
+    return slots.length || 6;
+  }
+
+  function ensurePageStyle() {
+    if (document.getElementById(STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = STYLE_ID;
+    style.textContent = '.pcie-import-btn{white-space:nowrap;flex:none;}' +
+      '@media (max-width:560px){.pcie-import-btn{padding-left:8px;padding-right:8px;font-size:12px;}}' +
+      '.pcie-plus1-btn{position:absolute!important;top:4px!important;right:4px!important;left:auto!important;bottom:auto!important;z-index:6!important;display:inline-flex!important;align-items:center;justify-content:center;' +
+      'min-width:24px!important;height:19px!important;min-height:0!important;margin:0!important;padding:0 5px!important;border-radius:7px;border:1px solid rgba(255,255,255,.38);' +
+      'background:rgba(16,22,34,.82);color:#eef4ff;font:800 11px/1 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;' +
+      'letter-spacing:.2px;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.35);-webkit-tap-highlight-color:transparent;touch-action:manipulation;}' +
+      '.pcie-plus1-btn:hover{border-color:#ffcf4a;color:#fff;}' +
+      '.pcie-plus1-btn:focus-visible{outline:2px solid #ffcf4a;outline-offset:1px;}' +
+      '.pcie-plus1-btn.on{background:#ffcf4a;border-color:#ffcf4a;color:#1c2433;box-shadow:0 2px 0 #b78a1d;}' +
+      '.pcie-plus1-btn.busy{opacity:.6;cursor:progress;}' +
+      '#team-slots .slot.filled>.pcie-plus1-btn{top:6px!important;right:6px!important;}' +
+      '.pcie-plus-all-btn{white-space:nowrap;flex:none;}' +
+      '.pcie-plus-all-btn:not(.done){box-shadow:inset 0 0 0 1px rgba(255,207,74,.62);}' +
+      '.pcie-plus-all-btn.busy{opacity:.8;}' +
+      '.pcie-plus-all-btn.done{opacity:.55;}' +
+      '@media (max-width:560px){.pcie-plus-all-btn{padding-left:8px;padding-right:8px;font-size:12px;}}' +
+      '#modal-root.pcie-quick1-hide{visibility:hidden!important;pointer-events:none!important;}';
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  function ensureUi() {
+    if (rootHost && rootHost.isConnected && ui) return;
+    const existing = document.getElementById(HOST_ID);
+    if (existing) existing.remove();
+    rootHost = document.createElement('div');
+    rootHost.id = HOST_ID;
+    rootHost.style.cssText = 'position:fixed;inset:0;z-index:2147483647;pointer-events:none;';
+    shadow = rootHost.attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<style>' + SHADOW_CSS + '</style>' + SHADOW_HTML;
+    document.body.appendChild(rootHost);
+
+    ui = {
+      overlay: shadow.querySelector('.pcie-overlay'),
+      panel: shadow.querySelector('.pcie-panel'),
+      context: shadow.querySelector('.pcie-context'),
+      input: shadow.querySelector('.pcie-input'),
+      summary: shadow.querySelector('.pcie-summary'),
+      list: shadow.querySelector('.pcie-list'),
+      result: shadow.querySelector('.pcie-result'),
+      importBtn: shadow.querySelector('[data-act="import"]'),
+      cancelBtn: shadow.querySelector('[data-act="cancel"]'),
+      closeBtn: shadow.querySelector('.pcie-x'),
+      body: shadow.querySelector('.pcie-body'),
+      toast: shadow.querySelector('.pcie-toast')
+    };
+
+    const swallow = event => { event.stopPropagation(); };
+    ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'click', 'dblclick',
+      'touchstart', 'touchmove', 'touchend', 'contextmenu', 'input', 'change', 'keyup', 'keypress', 'focusin'].forEach(type => {
+      ui.overlay.addEventListener(type, swallow);
+    });
+    ui.overlay.addEventListener('keydown', swallow);
+    ui.overlay.addEventListener('wheel', event => {
+      event.stopPropagation();
+      const body = ui.body;
+      if (!body.contains(event.target) || body.scrollHeight <= body.clientHeight + 1) event.preventDefault();
+    }, { passive: false });
+
+    ui.overlay.addEventListener('click', event => {
+      if (event.target === ui.overlay && dialog && !dialog.busy) closeDialog();
+    });
+    ui.closeBtn.addEventListener('click', () => { if (dialog && !dialog.busy) closeDialog(); });
+    ui.cancelBtn.addEventListener('click', () => { if (dialog && !dialog.busy) closeDialog(); });
+    ui.importBtn.addEventListener('click', onImportClick);
+    ui.input.addEventListener('input', () => {
+      clearTimeout(previewTimer);
+      previewTimer = setTimeout(renderPreview, 110);
+    });
+  }
+
+  function showToast(message) {
+    ensureUi();
+    ui.toast.textContent = message;
+    ui.toast.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { if (ui && ui.toast) ui.toast.hidden = true; }, 3200);
+  }
+
+  function makeImportButton(kind) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn small gold pcie-import-btn';
+    btn.dataset.pcieKind = kind;
+    btn.textContent = '导入队伍';
+    btn.title = '粘贴队伍文本，快速导入到当前队伍';
+    btn.addEventListener('pointerdown', event => event.stopPropagation());
+    btn.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (dialog) return;
+      if (kind === 'team') {
+        if (!teamScreenActive()) return;
+        openDialog('team');
+      } else {
+        if (!eventPickerOpen()) return;
+        openDialog('event');
+      }
+    });
+    return btn;
+  }
+
+  function ensureTeamButton() {
+    const head = document.querySelector('#screen-team .team-panel .map-head');
+    if (!head || head.querySelector('.pcie-import-btn')) return;
+    const btn = makeImportButton('team');
+    const sum = head.querySelector('#team-sum');
+    if (sum && sum.parentElement === head) head.insertBefore(btn, sum);
+    else head.appendChild(btn);
+  }
+
+  function ensureEventButton() {
+    const pick = document.querySelector('#evt-pick.open');
+    if (!pick) return;
+    const head = pick.querySelector('#evt-pick-head');
+    if (!head || head.querySelector('.pcie-import-btn')) return;
+    const sum = head.querySelector('.map-sum');
+    if (!sum) return;
+    const btn = makeImportButton('event');
+    const opt = sum.querySelector('#evt-opt');
+    const closeBtn = sum.querySelector('.evt-x');
+    if (opt && opt.parentElement === sum) sum.insertBefore(btn, opt);
+    else if (closeBtn && closeBtn.parentElement === sum) sum.insertBefore(btn, closeBtn);
+    else sum.appendChild(btn);
+  }
+
+  function readSaveCached() {
+    if (IS_BOOM) return pbSaveCache ? { save: pbSaveCache } : null;
+    let raw = null;
+    try { raw = localStorage.getItem(SAVE_KEY); } catch (e) { return null; }
+    if (raw === saveCacheRaw && saveCache) return saveCache;
+    saveCacheRaw = raw;
+    saveCache = null;
+    if (!raw) return null;
+    try {
+      const save = JSON.parse(raw);
+      if (save && Array.isArray(save.mons)) saveCache = { save: save };
+    } catch (e) { /* ignore */ }
+    return saveCache;
+  }
+
+  function dexInfo() {
+    if (dexInfoCache) return dexInfoCache;
+    const dex = globalThis.PokeCatchTeamDex || {};
+    dexInfoCache = {
+      names: dex.names || {},
+      roots: dex.roots || {},
+      mega: new Set(Array.isArray(dex.mega) ? dex.mega : []),
+      legend: new Set(Array.isArray(dex.legend) ? dex.legend : [])
+    };
+    return dexInfoCache;
+  }
+
+  function familyRootOf(id) {
+    const num = Number(id);
+    if (IS_BOOM && pbRootOverride.has(num)) return pbRootOverride.get(num);
+    return dexInfo().roots[num] || num;
+  }
+
+  // Porygon2 (233) / Porygon-Z (474) share Porygon (137)'s family root via
+  // the game's FAMILY_LINKS; only the base Porygon card offers the quick +1.
+  const PLUS_EXCLUDED_IDS = new Set([233, 474]);
+
+  function plusEligible(mon) {
+    if (!mon || mon.lent || mon.shiny) return false;
+    const id = Number(mon.id);
+    if (!isFinite(id) || id <= 0) return false;
+    const info = dexInfo();
+    if (info.mega.has(id) || info.legend.has(id) || PLUS_EXCLUDED_IDS.has(id)) return false;
+    return familyRootOf(id) !== 132;
+  }
+
+  function isKeepOn(save, mon) {
+    return !!(save && save.keepDup && save.keepDup[familyRootOf(mon.id)]);
+  }
+
+  function monDisplayName(id) {
+    const names = dexInfo().names;
+    const num = Number(id);
+    let fallback = '';
+    for (const key of Object.keys(names)) {
+      const value = names[key];
+      const hit = value === num || (Array.isArray(value) && value.indexOf(num) >= 0);
+      if (!hit) continue;
+      if (/[\u3400-\u9fff]/.test(key)) return key;
+      if (!fallback) fallback = key;
+    }
+    return fallback || String(id);
+  }
+
+  function makePlusButton() {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pcie-plus1-btn';
+    btn.textContent = '+1';
+    btn.dataset.pciePlus1 = '1';
+    ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'dblclick',
+      'touchstart', 'touchmove', 'touchend', 'contextmenu', 'dragstart'].forEach(type => {
+      btn.addEventListener(type, event => event.stopPropagation());
+    });
+    btn.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const host = btn.parentElement;
+      const uid = host && host.dataset ? host.dataset.uid : '';
+      if (uid) togglePlusOne(uid);
+    });
+    return btn;
+  }
+
+  function removePlusButtons(keepSet) {
+    $all('.pcie-plus1-btn').forEach(btn => {
+      if (!keepSet || !keepSet.has(btn.parentElement)) btn.remove();
+    });
+  }
+
+  function findTeamMonElement(screen, uid) {
+    const list = $all('#team-slots .slot.filled[data-uid], #pc-grid .pc-cell[data-uid]', screen);
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].dataset.uid === uid) return list[i];
+    }
+    return null;
+  }
+
+  function pendingPlusFamilies(save) {
+    const teamSet = new Set(Array.isArray(save.team) ? save.team : []);
+    const byRoot = new Map();
+    save.mons.forEach(mon => {
+      if (!plusEligible(mon)) return;
+      const root = familyRootOf(mon.id);
+      if (save.keepDup && save.keepDup[root]) return;
+      const inTeam = teamSet.has(mon.uid);
+      const entry = byRoot.get(root);
+      if (!entry) byRoot.set(root, { root: root, mon: mon, inTeam: inTeam });
+      else if (inTeam && !entry.inTeam) { entry.mon = mon; entry.inTeam = true; }
+    });
+    return Array.from(byRoot.values());
+  }
+
+  function makePlusAllButton() {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn small pcie-plus-all-btn';
+    btn.textContent = '全部 +1';
+    ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'dblclick',
+      'touchstart', 'touchmove', 'touchend', 'contextmenu'].forEach(type => {
+      btn.addEventListener(type, event => event.stopPropagation());
+    });
+    btn.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      enableAllPlusOne();
+    });
+    return btn;
+  }
+
+  function syncPlusAllButton(screen, save) {
+    const head = screen.querySelector('.team-panel .map-head');
+    if (!head) return;
+    let btn = head.querySelector('.pcie-plus-all-btn');
+    if (!btn) {
+      btn = makePlusAllButton();
+      const sum = head.querySelector('#team-sum');
+      const imp = head.querySelector('.pcie-import-btn');
+      if (imp && imp.parentElement === head) head.insertBefore(btn, imp);
+      else if (sum && sum.parentElement === head) head.insertBefore(btn, sum);
+      else head.appendChild(btn);
+    }
+    if (plusOneBusy) {
+      btn.disabled = true;
+      return;
+    }
+    if (btn.textContent !== '全部 +1') btn.textContent = '全部 +1';
+    const count = pendingPlusFamilies(save).length;
+    const key = String(count);
+    if (btn.dataset.pending !== key) {
+      btn.dataset.pending = key;
+      btn.disabled = count === 0;
+      btn.classList.toggle('done', count === 0);
+      const tip = count === 0
+        ? '所有符合条件的家族都已开启 +1 基础形态'
+        : '一键为所有符合条件的普通形态宝可梦开启家族的「+1 基础形态」（还有 ' + count + ' 个家族未开启）';
+      btn.title = tip;
+      btn.setAttribute('aria-label', tip);
+    }
+  }
+
+  function syncPlusButtons() {
+    const screen = document.getElementById('screen-team');
+    const active = !!(screen && screen.classList && screen.classList.contains('active'));
+    const cached = active ? readSaveCached() : null;
+    const save = cached && cached.save;
+    if (!plusOne || !save) {
+      removePlusButtons(null);
+    } else {
+      const byUid = new Map();
+      save.mons.forEach(mon => { if (mon && mon.uid) byUid.set(mon.uid, mon); });
+      const targets = [];
+      $all('#pc-grid .pc-cell[data-uid]', screen).forEach(el => targets.push(el));
+      $all('#team-slots .slot.filled[data-uid]', screen).forEach(el => targets.push(el));
+      const wanted = new Set(targets);
+      removePlusButtons(wanted);
+      targets.forEach(el => {
+        const mon = byUid.get(el.dataset.uid);
+        let btn = el.querySelector('.pcie-plus1-btn');
+        if (!plusEligible(mon)) { if (btn) btn.remove(); return; }
+        if (!btn) btn = makePlusButton();
+        if (btn.parentElement !== el) el.appendChild(btn);
+        const on = isKeepOn(save, mon);
+        const key = on ? '1' : '0';
+        if (btn.dataset.on !== key) {
+          btn.dataset.on = key;
+          btn.classList.toggle('on', on);
+          btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+          const tip = on ? '已开启该家族的「+1 基础形态」，点击关闭' : '点击开启该家族的「+1 基础形态」';
+          btn.title = tip;
+          btn.setAttribute('aria-label', tip);
+        }
+      });
+    }
+    if (!plusAll || !active || !save) {
+      const staleAll = document.querySelector('.pcie-plus-all-btn');
+      if (staleAll) staleAll.remove();
+    } else {
+      syncPlusAllButton(screen, save);
+    }
+  }
+
+  async function openMonDetailForPlus(opener) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try { opener.click(); } catch (e) { /* ignore */ }
+      const opened = await waitFor(
+        () => !!document.querySelector('#modal-root.open .mon-card .keep-row'),
+        attempt === 0 ? 1400 : 2400, 40
+      );
+      if (opened) return true;
+      if (document.querySelector('#modal-root.open')) {
+        await closeMonDetailModal();
+      }
+    }
+    return false;
+  }
+
+  async function applyKeepForOpener(opener, mon, root, want) {
+    if (IS_BOOM) await refreshPbSave(true);
+    if (document.querySelector('#modal-root.open')) await closeMonDetailModal();
+    const opened = await openMonDetailForPlus(opener);
+    if (!opened) throw new Error('未找到「+1 基础形态」开关');
+    const row = document.querySelector('#modal-root.open .mon-card .keep-row');
+    if (!row) throw new Error('未找到「+1 基础形态」开关');
+    if (IS_BOOM) {
+      const beforeSave = readSaveCached();
+      const beforeKeep = (beforeSave && beforeSave.save && beforeSave.save.keepDup) || {};
+      const prevKeys = new Set(Object.keys(beforeKeep));
+      const rowChecked = () => {
+        const cur = document.querySelector('#modal-root.open .mon-card .keep-row');
+        if (!cur) return null;
+        const aria = cur.getAttribute('aria-checked');
+        if (aria === 'true') return true;
+        if (aria === 'false') return false;
+        return cur.classList.contains('on');
+      };
+      const curOn = !!beforeKeep[root] || rowChecked() === true;
+      if (curOn !== want) {
+        try { row.click(); } catch (e) { /* ignore */ }
+      }
+      const deadline = Date.now() + 3000;
+      let ok = false;
+      let domOk = 0;
+      let lastKeep = beforeKeep;
+      while (Date.now() < deadline) {
+        const latest = await refreshPbSave(true);
+        const keep = (latest && latest.keepDup) || {};
+        if (!!keep[root] === want) { ok = true; lastKeep = keep; break; }
+        const domOn = rowChecked();
+        if (domOn === want) {
+          domOk++;
+          if (domOk >= 3) { ok = true; lastKeep = keep; break; }
+        } else {
+          domOk = 0;
+        }
+        await sleep(45);
+      }
+      if (!ok) throw new Error('存档未更新，请重试');
+      let actual = root;
+      if (want && !lastKeep[root]) {
+        const added = Object.keys(lastKeep).filter(k => !prevKeys.has(k));
+        if (added.length === 1) actual = Number(added[0]);
+      } else if (!want && lastKeep[root]) {
+        const removed = Array.from(prevKeys).filter(k => !lastKeep[k]);
+        if (removed.length === 1) actual = Number(removed[0]);
+      }
+      if (actual !== root && isFinite(actual) && actual > 0) {
+        pbRootOverride.set(Number(mon.id), actual);
+      }
+      return;
+    }
+    const cur = readSaveCached();
+    const curOn = !!(cur && cur.save && cur.save.keepDup && cur.save.keepDup[root]);
+    if (curOn !== want) row.click();
+    const ok = await waitFor(() => {
+      const latest = readSaveCached();
+      const s = latest && latest.save;
+      return !!s && (!!(s.keepDup && s.keepDup[root]) === want);
+    }, 2000, 35);
+    if (!ok) throw new Error('存档未更新，请重试');
+  }
+
+  async function closeMonDetailModal() {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const openModal = document.querySelector('#modal-root.open');
+      if (!openModal) return;
+      const closeBtn = openModal.querySelector('.mon-card .dc-x') || openModal.querySelector('.dc-x');
+      if (!closeBtn) { await sleep(120); continue; }
+      try { closeBtn.click(); } catch (e) { /* ignore */ }
+      const closed = await waitFor(() => !document.querySelector('#modal-root.open'), 320, 35);
+      if (closed) return;
+      await sleep(90);
+    }
+    const openModal = document.querySelector('#modal-root.open');
+    const closeBtn = openModal ? openModal.querySelector('.dc-x') : null;
+    if (closeBtn) {
+      try { closeBtn.click(); } catch (e) { /* ignore */ }
+    }
+    await waitFor(() => !document.querySelector('#modal-root.open'), 400, 35);
+  }
+
+  async function findMonOpenerForPlus(mon) {
+    const screen = document.getElementById('screen-team');
+    if (!screen) return null;
+    const uid = String(mon.uid);
+    const direct = findTeamMonElement(screen, uid);
+    if (direct) return direct;
+    const queries = [String(mon.id)];
+    const num = core.lookupNum ? core.lookupNum(mon.id) : null;
+    if (num != null && String(num) !== queries[0]) queries.push(String(num));
+    for (let i = 0; i < queries.length; i++) {
+      setTeamSearch(queries[i]);
+      await waitFor(() => !!findCellIn('#pc-grid', uid), 650, 45);
+      const cell = findCellIn('#pc-grid', uid);
+      if (cell) return cell;
+      if (!teamScreenActive()) return null;
+    }
+    setTeamSearch(queries[0]);
+    await sleep(220);
+    const scroller = document.scrollingElement || document.documentElement;
+    const found = await scanForCell('#pc-grid', uid, scroller, 1500);
+    return found ? findCellIn('#pc-grid', uid) : null;
+  }
+
+  async function togglePlusOne(uid) {
+    if (plusOneBusy || !plusOne) return;
+    if (document.querySelector('#modal-root.open')) {
+      showToast('请先关闭当前弹窗，再使用快捷 +1');
+      return;
+    }
+    if (IS_BOOM) await refreshPbSave(true);
+    const cached = readSaveCached();
+    const save = cached && cached.save;
+    if (!save) return;
+    const mon = save.mons.find(item => item && item.uid === uid);
+    if (!plusEligible(mon)) return;
+    const screen = document.getElementById('screen-team');
+    const opener = screen ? findTeamMonElement(screen, uid) : null;
+    if (!opener) return;
+    const root = familyRootOf(mon.id);
+    const want = !isKeepOn(save, mon);
+    const name = monDisplayName(mon.id);
+    plusOneBusy = true;
+    const modalRoot = document.getElementById('modal-root');
+    const btn = opener.querySelector('.pcie-plus1-btn');
+    if (btn) btn.classList.add('busy');
+    let applied = false;
+    let failure = '';
+    try {
+      if (modalRoot) modalRoot.classList.add('pcie-quick1-hide');
+      await applyKeepForOpener(opener, mon, root, want);
+      applied = true;
+    } catch (e) {
+      failure = errText(e);
+    } finally {
+      await closeMonDetailModal();
+      if (modalRoot) modalRoot.classList.remove('pcie-quick1-hide');
+      $all('.pcie-plus1-btn.busy').forEach(item => item.classList.remove('busy'));
+      plusOneBusy = false;
+      syncPlusButtons();
+    }
+    if (applied) showToast((want ? '已开启「' : '已关闭「') + name + '」家族的 +1 基础形态');
+    else if (failure) showToast('快捷 +1 失败：' + failure);
+  }
+
+  async function enableAllPlusOne() {
+    if (plusOneBusy || !plusAll) return;
+    if (document.querySelector('#modal-root.open')) {
+      showToast('请先关闭当前弹窗，再使用一键 +1');
+      return;
+    }
+    if (!teamScreenActive()) return;
+    if (IS_BOOM) await refreshPbSave(true);
+    const cached = readSaveCached();
+    const save = cached && cached.save;
+    if (!save) return;
+    const groups = pendingPlusFamilies(save);
+    if (!groups.length) {
+      showToast('所有符合条件的家族都已开启 +1 基础形态');
+      syncPlusButtons();
+      return;
+    }
+    plusOneBusy = true;
+    const modalRoot = document.getElementById('modal-root');
+    const allBtn = document.querySelector('.pcie-plus-all-btn');
+    const searchInput = document.querySelector('#pc-search');
+    const prevSearch = searchInput ? searchInput.value : '';
+    const total = groups.length;
+    let done = 0;
+    let aborted = false;
+    const failedNames = [];
+    try {
+      if (modalRoot) modalRoot.classList.add('pcie-quick1-hide');
+      if (allBtn) {
+        allBtn.disabled = true;
+        allBtn.classList.add('busy');
+        allBtn.textContent = '全部 +1 0/' + total;
+      }
+      for (let i = 0; i < groups.length; i++) {
+        if (!teamScreenActive() || !plusAll) { aborted = true; break; }
+        const group = groups[i];
+        if (allBtn) allBtn.textContent = '全部 +1 ' + done + '/' + total;
+        let ok = false;
+        try {
+          const opener = await findMonOpenerForPlus(group.mon);
+          if (!opener) throw new Error('未找到卡片');
+          await applyKeepForOpener(opener, group.mon, group.root, true);
+          ok = true;
+        } catch (e) {
+          ok = false;
+        }
+        await closeMonDetailModal();
+        if (ok) done++;
+        else failedNames.push(monDisplayName(group.mon.id));
+        await sleep(45);
+      }
+    } finally {
+      await closeMonDetailModal();
+      if (document.querySelector('#pc-search')) {
+        try { setTeamSearch(prevSearch); } catch (e) { /* ignore */ }
+      }
+      if (modalRoot) modalRoot.classList.remove('pcie-quick1-hide');
+      $all('.pcie-plus1-btn.busy').forEach(item => item.classList.remove('busy'));
+      if (allBtn) allBtn.classList.remove('busy');
+      plusOneBusy = false;
+      syncPlusButtons();
+    }
+    if (aborted) showToast('已停止：一键 +1 完成 ' + done + ' / ' + total + ' 个家族');
+    else if (failedNames.length) {
+      showToast('已开启 ' + done + ' 个家族，' + failedNames.length + ' 个未完成（' +
+        failedNames.slice(0, 3).join('、') + (failedNames.length > 3 ? ' 等' : '') + '，可清除筛选后重试）');
+    } else {
+      showToast('已为 ' + done + ' 个家族开启 +1 基础形态');
+    }
+  }
+
+  function syncUi() {
+    ensureTeamButton();
+    ensureEventButton();
+    syncPlusButtons();
+    if (IS_BOOM && (plusOne || plusAll) && teamScreenActive() && !pbSaveRefreshing &&
+      (!pbSaveCache || Date.now() - pbSaveAt > 800)) {
+      refreshPbSave(true).then(() => syncPlusButtons());
+    }
+  }
+
+  function contextMeta(kind, max) {
+    if (kind === 'team') {
+      let name = '';
+      const tip = document.querySelector('#team-sets button.on .ts-tip b');
+      if (tip) name = tip.textContent.replace(/·[^]*$/, '').trim();
+      return (name ? name + ' · ' : '') + '最多 ' + max + ' 只 · 导入后会替换当前队伍';
+    }
+    let heading = '';
+    const h2 = document.querySelector('#evt-pick-head h2');
+    if (h2) heading = h2.textContent.replace(/\s+/g, ' ').trim();
+    return (heading ? heading + ' · ' : '') + '最多 ' + max + ' 只 · 导入后会替换当前出战队伍';
+  }
+
+  function openDialog(kind) {
+    ensureUi();
+    const max = kind === 'team' ? getTeamMax() : getEventMax();
+    dialog = { kind: kind, maxSize: max, busy: false, plan: null };
+    ui.context.textContent = contextMeta(kind, max);
+    ui.input.value = '';
+    ui.input.disabled = false;
+    ui.summary.textContent = '粘贴或输入队伍后自动预览';
+    ui.list.textContent = '';
+    ui.result.textContent = '';
+    ui.result.classList.remove('ok', 'error');
+    ui.importBtn.disabled = true;
+    ui.importBtn.textContent = '导入队伍';
+    ui.overlay.hidden = false;
+    clearTimeout(toastTimer);
+    ui.toast.hidden = true;
+    setTimeout(() => {
+      if (!dialog) return;
+      try { ui.input.focus(); } catch (e) { /* ignore */ }
+    }, 30);
+  }
+
+  function closeDialog() {
+    if (!dialog) return;
+    dialog = null;
+    clearTimeout(previewTimer);
+    if (ui && ui.overlay) ui.overlay.hidden = true;
+  }
+
+  function setDialogResult(message, isError) {
+    if (!ui) return;
+    ui.result.textContent = message || '';
+    ui.result.classList.toggle('error', !!isError);
+    ui.result.classList.toggle('ok', !isError && !!message);
+  }
+
+  function renderRow(row, result) {
+    const el = document.createElement('div');
+    el.className = 'pcie-row ' + row.status;
+    const token = row.token;
+
+    const thumb = document.createElement('span');
+    thumb.className = 'pcie-thumb';
+    if (row.chosen) {
+      thumb.textContent = '#' + row.chosen.id;
+      const img = document.createElement('img');
+      img.alt = '';
+      img.loading = 'lazy';
+      img.src = new URL('assets/pokemon/' + (row.chosen.shiny ? 'shiny/' : '') + row.chosen.id + '.png', document.baseURI).href;
+      img.addEventListener('error', () => img.remove());
+      thumb.appendChild(img);
+    } else {
+      thumb.classList.add('unknown');
+      thumb.textContent = '?';
+    }
+
+    const main = document.createElement('div');
+    main.className = 'pcie-row-main';
+    const name = document.createElement('b');
+    name.textContent = token.raw;
+    name.title = token.raw;
+    const sub = document.createElement('small');
+    if (row.chosen) {
+      const c = row.chosen;
+      const parts = ['Lv.' + c.level, 'R' + c.rank, '#' + c.id];
+      if (c.shiny) parts.push('★ 异色');
+      if (row.chosen.busy) parts.push('派遣/寄养中');
+      if (row.chosen.away) parts.push('另一地区');
+      if (row.note) parts.push(row.note);
+      if (token.hints && token.hints.shiny && !c.shiny) parts.push('无异色改用普通');
+      sub.textContent = parts.join(' · ');
+    } else if (row.status === 'unrecognized') {
+      sub.textContent = '请检查名称，或改用图鉴编号（如 #25）';
+    } else {
+      sub.textContent = row.message || '';
+    }
+    main.appendChild(name);
+    main.appendChild(sub);
+
+    const status = document.createElement('span');
+    status.className = 'pcie-status';
+    if (result) {
+      el.classList.add(result.ok ? 'imported' : 'failed');
+      status.textContent = result.ok ? '已导入' : (result.reason || '未导入');
+      if (!result.ok && result.reason) {
+        sub.textContent = (sub.textContent ? sub.textContent + ' · ' : '') + result.reason;
+      }
+    } else if (row.status === 'ok') {
+      status.textContent = '可导入';
+    } else if (row.status === 'over') {
+      status.textContent = '超出上限';
+    } else if (row.status === 'missing' || row.status === 'used') {
+      status.textContent = row.message || '不可用';
+    } else {
+      status.textContent = '未识别';
+    }
+    el.append(thumb, main, status);
+    return el;
+  }
+
+  function renderRows(plan, resultMap) {
+    ui.list.textContent = '';
+    plan.rows.forEach(row => {
+      const result = resultMap ? resultMap.get(row) : null;
+      ui.list.appendChild(renderRow(row, result));
+    });
+  }
+
+  async function renderPreview() {
+    if (!dialog) return;
+    const dlg = dialog;
+    const text = ui.input.value;
+    ui.result.textContent = '';
+    ui.result.classList.remove('ok', 'error');
+    ui.list.textContent = '';
+    if (!text.trim()) {
+      ui.summary.textContent = '粘贴或输入队伍后自动预览';
+      ui.importBtn.disabled = true;
+      ui.importBtn.textContent = '导入队伍';
+      dialog.plan = null;
+      return;
+    }
+    const read = await readSaveFresh();
+    if (!dialog || dialog !== dlg) return;
+    if (read.error) {
+      ui.summary.textContent = read.error === 'NO_SAVE' ? '未找到本机存档，请先进入游戏。' : '存档读取失败，请刷新游戏页后重试。';
+      ui.importBtn.disabled = true;
+      ui.importBtn.textContent = '导入队伍';
+      dialog.plan = null;
+      return;
+    }
+    const parsed = core.parseTeamText(text);
+    const plan = core.planImport(parsed.tokens, read.save, dialog.maxSize, dialog.kind);
+    dialog.plan = plan;
+    renderRows(plan);
+    const unrecognized = plan.rows.filter(r => r.status === 'unrecognized').length;
+    const overCount = plan.rows.filter(r => r.status === 'over').length;
+    const missingCount = plan.rows.filter(r => r.status === 'missing' || r.status === 'used').length;
+    if (!plan.rows.length) {
+      ui.summary.textContent = '未识别到宝可梦，请检查名称或用 / 分隔。';
+    } else {
+      ui.summary.textContent = '可导入 ' + plan.okCount + ' / 上限 ' + plan.maxSize + ' 只' +
+        (unrecognized ? ' · ' + unrecognized + ' 项未识别' : '') +
+        (missingCount ? ' · ' + missingCount + ' 项未拥有' : '') +
+        (overCount ? ' · ' + overCount + ' 项超出上限' : '');
+    }
+    ui.importBtn.disabled = plan.okCount === 0;
+    ui.importBtn.textContent = plan.okCount ? ('导入 ' + plan.okCount + ' 只') : '导入队伍';
+  }
+
+  function setTeamSearch(query) {
+    const input = document.querySelector('#pc-search');
+    if (!input) return;
+    if (input.value !== query) {
+      input.value = query;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+
+  function setEventSearch(query) {
+    const input = document.querySelector('#evt-search');
+    if (!input) return;
+    input.value = query;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function findCellIn(containerSelector, uid) {
+    const root = document.querySelector(containerSelector);
+    if (!root) return null;
+    const target = String(uid);
+    const cells = root.querySelectorAll('.pc-cell');
+    for (let i = 0; i < cells.length; i++) {
+      if (cells[i].dataset.uid === target) return cells[i];
+    }
+    return null;
+  }
+
+  function clearTeamFilters() {
+    return (async () => {
+      const host = document.querySelector('#screen-team .collection-controls');
+      if (host) {
+        let clr = host.querySelector('.sf-clr[data-clr="*"]');
+        let opened = false;
+        if (!clr) {
+          const toggle = host.querySelector('.sf-f');
+          if (toggle) { toggle.click(); opened = true; await sleep(140); clr = host.querySelector('.sf-clr[data-clr="*"]'); }
+        }
+        if (clr && !clr.disabled) { clr.click(); await sleep(90); }
+        if (opened) {
+          const toggle = host.querySelector('.sf-f');
+          if (toggle) { toggle.click(); await sleep(60); }
+        }
+      }
+      for (let i = 0; i < 8; i++) {
+        const pill = document.querySelector('#pc-active .pill[data-clear]');
+        if (!pill) break;
+        pill.click();
+        await sleep(70);
+      }
+      const shiny = document.querySelector('#pc-shiny');
+      if (shiny && shiny.classList.contains('on')) { shiny.click(); await sleep(70); }
+      const fav = document.querySelector('#pc-fav, #pc-favorite');
+      if (fav && (fav.classList.contains('on') || fav.getAttribute('aria-pressed') === 'true')) { fav.click(); await sleep(70); }
+      setTeamSearch('');
+      await sleep(90);
+    })();
+  }
+
+  function clearEventFilters() {
+    return (async () => {
+      const host = document.querySelector('#evt-sf');
+      if (host) {
+        let clr = host.querySelector('.sf-clr[data-clr="*"]');
+        let opened = false;
+        if (!clr) {
+          const toggle = host.querySelector('.sf-f');
+          if (toggle) { toggle.click(); opened = true; await sleep(140); clr = host.querySelector('.sf-clr[data-clr="*"]'); }
+        }
+        if (clr && !clr.disabled) { clr.click(); await sleep(90); }
+        if (opened) {
+          const toggle = host.querySelector('.sf-f');
+          if (toggle) { toggle.click(); await sleep(60); }
+        }
+      }
+      for (let i = 0; i < 8; i++) {
+        const pill = document.querySelector('#evt-active .pill[data-clear]');
+        if (!pill) break;
+        pill.click();
+        await sleep(70);
+      }
+      const shiny = document.querySelector('#evt-shiny');
+      if (shiny && shiny.classList.contains('on')) { shiny.click(); await sleep(70); }
+      setEventSearch('');
+      await sleep(90);
+    })();
+  }
+
+  function getScroller(el) {
+    if (!el) return document.scrollingElement || document.documentElement;
+    let node = el.parentElement;
+    while (node && node !== document.body && node !== document.documentElement) {
+      try {
+        const style = getComputedStyle(node);
+        if (/(auto|scroll|overlay)/.test(style.overflowY) && node.scrollHeight > node.clientHeight + 4) return node;
+      } catch (e) { /* ignore */ }
+      node = node.parentElement;
+    }
+    return document.scrollingElement || document.documentElement;
+  }
+
+  async function scanForCell(containerSelector, uid, scroller, maxMs) {
+    if (findCellIn(containerSelector, uid)) return true;
+    if (!scroller) return false;
+    const isDoc = scroller === document.scrollingElement || scroller === document.documentElement || scroller === document.body;
+    const getTop = () => isDoc ? (window.scrollY || window.pageYOffset || 0) : scroller.scrollTop;
+    const setTop = value => { if (isDoc) window.scrollTo(0, value); else scroller.scrollTop = value; };
+    const view = isDoc ? window.innerHeight : scroller.clientHeight;
+    const total = isDoc ? Math.max(document.documentElement.scrollHeight, document.body.scrollHeight) : scroller.scrollHeight;
+    const original = getTop();
+    const started = Date.now();
+    const step = Math.max(180, Math.floor(view * 0.55));
+    const maxY = Math.max(0, total - view) + step;
+    for (let y = 0; y <= maxY; y += step) {
+      setTop(y);
+      await sleep(95);
+      if (findCellIn(containerSelector, uid)) return true;
+      if (Date.now() - started > maxMs) break;
+    }
+    setTop(original);
+    await sleep(70);
+    return !!findCellIn(containerSelector, uid);
+  }
+
+  function pointerEvent(type, x, y, id, buttons) {
+    return new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      pointerId: id,
+      pointerType: 'mouse',
+      isPrimary: true,
+      button: 0,
+      buttons: buttons,
+      clientX: x,
+      clientY: y
+    });
+  }
+
+  async function clickPointerElement(el) {
+    const rect = el.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const id = ++pointerSeq;
+    el.dispatchEvent(pointerEvent('pointerdown', x, y, id, 1));
+    await sleep(25);
+    document.dispatchEvent(pointerEvent('pointerup', x, y, id, 0));
+    await sleep(50);
+  }
+
+  async function dragPointer(srcEl, x0, y0, x1, y1) {
+    const id = ++pointerSeq;
+    srcEl.dispatchEvent(pointerEvent('pointerdown', x0, y0, id, 1));
+    await sleep(25);
+    document.dispatchEvent(pointerEvent('pointermove', x0 + 12, y0 - 10, id, 1));
+    await sleep(25);
+    document.dispatchEvent(pointerEvent('pointermove', x1, y1, id, 1));
+    await sleep(35);
+    document.dispatchEvent(pointerEvent('pointerup', x1, y1, id, 0));
+    await sleep(50);
+  }
+
+  function teamFilledUids() {
+    return $all('#team-slots .slot.filled[data-uid]').map(slot => slot.dataset.uid);
+  }
+
+  function eventFilledUids() {
+    return $all('#evt-team .slot.filled[data-uid]').map(slot => slot.dataset.uid);
+  }
+
+  async function dragTeamSlotToPc(slotEl) {
+    const grid = document.querySelector('#pc-grid');
+    if (!grid) return;
+    const sr = slotEl.getBoundingClientRect();
+    const gr = grid.getBoundingClientRect();
+    const x0 = sr.left + sr.width / 2;
+    const y0 = sr.top + sr.height / 2;
+    const x1 = gr.left + Math.min(160, Math.max(20, gr.width / 2));
+    const y1 = gr.top + Math.min(70, Math.max(12, gr.height / 4));
+    await dragPointer(slotEl, x0, y0, x1, y1);
+  }
+
+  async function clearTeamMembers() {
+    for (let guard = 0; guard < 16; guard++) {
+      const slot = document.querySelector('#team-slots .slot.filled[data-uid]');
+      if (!slot) return true;
+      const uid = slot.dataset.uid;
+      await dragTeamSlotToPc(slot);
+      const gone = await waitFor(() => teamFilledUids().indexOf(uid) === -1, IS_BOOM ? 1600 : 900, 45);
+      if (!gone) {
+        if (!teamFilledUids().length) return true;
+        return false;
+      }
+      if (IS_BOOM) await sleep(70);
+    }
+    return !teamFilledUids().length;
+  }
+
+  async function clearEventTeamMembers() {
+    for (let guard = 0; guard < 16; guard++) {
+      const slot = document.querySelector('#evt-team .slot.filled[data-uid]');
+      if (!slot) return true;
+      const uid = slot.dataset.uid;
+      await clickPointerElement(slot);
+      const gone = await waitFor(() => eventFilledUids().indexOf(uid) === -1, 800, 45);
+      if (!gone) return false;
+    }
+    return !eventFilledUids().length;
+  }
+
+  async function tryAddTeamCandidate(cand) {
+    if (!cand) return { ok: false, reason: '没有可用个体' };
+    const uid = String(cand.uid);
+    if (teamFilledUids().indexOf(uid) !== -1) return { ok: false, reason: '已在队伍中' };
+    const maxSlots = getTeamMax();
+    if ($all('#team-slots .slot.filled').length >= maxSlots) return { ok: false, reason: '队伍已满' };
+
+    const queries = [String(cand.id)];
+    const num = core.lookupNum(cand.id);
+    if (num != null && String(num) !== queries[0]) queries.push(String(num));
+    let cell = null;
+    for (const query of queries) {
+      setTeamSearch(query);
+      await waitFor(() => !!findCellIn('#pc-grid', uid), IS_BOOM ? 800 : 550, 45);
+      cell = findCellIn('#pc-grid', uid);
+      if (cell) break;
+    }
+    if (!cell) {
+      setTeamSearch(queries[0]);
+      await sleep(220);
+      const scroller = document.scrollingElement || document.documentElement;
+      const found = await scanForCell('#pc-grid', uid, scroller, 1700);
+      if (found) cell = findCellIn('#pc-grid', uid);
+    }
+    if (!cell) return { ok: false, reason: '电脑中找不到可用个体' };
+    if (cell.classList.contains('away') || cell.classList.contains('ug-out') || cell.classList.contains('locked')) {
+      return { ok: false, reason: '该宝可梦当前不可加入队伍' };
+    }
+
+    const filled = $all('#team-slots .slot.filled').length;
+    const mini = document.querySelector('#team-mini');
+    const container = mini && mini.classList.contains('show') ? mini : document.querySelector('#team-slots');
+    if (!container) return { ok: false, reason: '未找到队伍空位' };
+    const slots = Array.from(container.children).filter(el => el.classList.contains('slot'));
+    const target = slots.length ? slots[Math.min(filled, slots.length - 1)] : container;
+    if (!target) return { ok: false, reason: '未找到队伍空位' };
+    const cr = cell.getBoundingClientRect();
+    const tr = target.getBoundingClientRect();
+    await dragPointer(cell, cr.left + cr.width / 2, cr.top + cr.height / 2, tr.left + tr.width / 2, tr.top + tr.height / 2);
+    const added = await waitFor(() => teamFilledUids().indexOf(uid) !== -1, IS_BOOM ? 1900 : 950, 45);
+    if (!added) return { ok: false, reason: '游戏未接受（可能受队伍规则限制）' };
+    if (IS_BOOM) await sleep(70);
+    return { ok: true };
+  }
+
+  async function tryAddEventCandidate(cand) {
+    if (!cand) return { ok: false, reason: '没有可用个体' };
+    if (!eventPickerOpen()) return { ok: false, reason: '出战界面已关闭', closed: true };
+    const uid = String(cand.uid);
+    if (eventFilledUids().indexOf(uid) !== -1) return { ok: false, reason: '已在队伍中' };
+    if ($all('#evt-team .slot.filled').length >= getEventMax()) return { ok: false, reason: '队伍已满' };
+
+    const queries = [];
+    const num = core.lookupNum(cand.id);
+    if (num != null) queries.push(String(num));
+    if (String(cand.id) !== queries[0]) queries.push(String(cand.id));
+    let cell = null;
+    for (const query of queries) {
+      if (!eventPickerOpen()) return { ok: false, reason: '出战界面已关闭', closed: true };
+      setEventSearch(query);
+      await waitFor(() => !!findCellIn('#evt-pc', uid), IS_BOOM ? 700 : 450, 45);
+      cell = findCellIn('#evt-pc', uid);
+      if (cell) break;
+    }
+    if (!cell && eventPickerOpen()) {
+      const scroller = getScroller(document.querySelector('#evt-pc'));
+      const found = await scanForCell('#evt-pc', uid, scroller, 2200);
+      if (found) cell = findCellIn('#evt-pc', uid);
+    }
+    if (!cell) {
+      if (!eventPickerOpen()) return { ok: false, reason: '出战界面已关闭', closed: true };
+      return { ok: false, reason: '该宝可梦当前无法出战' };
+    }
+
+    if (cell.classList.contains('evt-lock')) return { ok: false, reason: '该宝可梦当前无法出战' };
+    await clickPointerElement(cell);
+    await sleep(100);
+    if (!eventPickerOpen()) {
+      const read = await readSaveFresh();
+      let added = false;
+      if (read.save && read.save.eventTeams) {
+        added = Object.keys(read.save.eventTeams).some(key => {
+          const list = read.save.eventTeams[key];
+          return Array.isArray(list) && list.some(item => String(item) === uid);
+        });
+      }
+      return added ? { ok: true, closed: true } : { ok: false, reason: '出战界面已关闭', closed: true };
+    }
+    const added = await waitFor(() => eventFilledUids().indexOf(uid) !== -1, IS_BOOM ? 1800 : 850, 45);
+    if (!added) return { ok: false, reason: '游戏未接受（可能受出战规则限制）' };
+    return { ok: true };
+  }
+
+  async function restoreTeam(originalUids) {
+    if (!originalUids || !originalUids.length) return;
+    const read = await readSaveFresh();
+    if (read.error) return;
+    await clearTeamFilters();
+    await clearTeamMembers();
+    for (const uid of originalUids) {
+      const mon = read.save.mons.find(m => String(m.uid) === String(uid));
+      if (!mon) continue;
+      await tryAddTeamCandidate({ uid: mon.uid, id: mon.id });
+    }
+  }
+
+  async function performTeamImport(plan) {
+    const okRows = plan.rows.filter(row => row.status === 'ok');
+    const results = [];
+    let fatal = null;
+    const searchInput = document.querySelector('#pc-search');
+    const originalSearch = searchInput ? searchInput.value : '';
+    const originalScroll = window.scrollY || window.pageYOffset || 0;
+    const originalTeam = teamFilledUids();
+    let cleared = false;
+
+    try {
+      await clearTeamFilters();
+      try { window.scrollTo(0, 0); } catch (e) { /* ignore */ }
+      await sleep(120);
+      try {
+        cleared = await clearTeamMembers();
+      } catch (e) {
+        fatal = '清空当前队伍失败：' + errText(e);
+      }
+      if (!cleared && !fatal) fatal = '未能清空当前队伍，请确认没有弹窗遮挡后重试。';
+
+      if (!fatal) {
+        let addedCount = 0;
+        const maxSlots = getTeamMax();
+        for (const row of okRows) {
+          if (addedCount >= maxSlots) {
+            results.push({ row: row, ok: false, reason: '队伍已满' });
+            continue;
+          }
+          let success = null;
+          let lastReason = '';
+          for (const cand of row.candidates) {
+            let attempt;
+            try {
+              attempt = await tryAddTeamCandidate(cand);
+            } catch (e) {
+              attempt = { ok: false, reason: errText(e) };
+            }
+            if (attempt.ok) { success = cand; break; }
+            lastReason = attempt.reason || '无法加入';
+          }
+          if (success) {
+            results.push({ row: row, ok: true });
+            addedCount++;
+          } else {
+            results.push({ row: row, ok: false, reason: lastReason || '没有可用个体' });
+          }
+        }
+        const finalUids = teamFilledUids();
+        results.forEach(item => {
+          if (item.ok && finalUids.indexOf(String(item.row.chosen.uid)) === -1) {
+            item.ok = false;
+            item.reason = '被队伍规则替换或移除';
+          }
+        });
+      } else {
+        okRows.forEach(row => results.push({ row: row, ok: false, reason: '导入中断' }));
+        if (!cleared) {
+          try { await restoreTeam(originalTeam); } catch (e) { /* best effort */ }
+        }
+      }
+    } catch (e) {
+      if (!fatal) fatal = '导入出错：' + errText(e);
+      while (results.length < okRows.length) {
+        results.push({ row: okRows[results.length], ok: false, reason: '导入中断' });
+      }
+      try { await restoreTeam(originalTeam); } catch (err) { /* best effort */ }
+    } finally {
+      try { setTeamSearch(originalSearch); } catch (e) { /* ignore */ }
+      await sleep(100);
+      try { window.scrollTo(0, originalScroll); } catch (e) { /* ignore */ }
+    }
+    return { results: results, fatal: fatal };
+  }
+
+  async function performEventImport(plan) {
+    const okRows = plan.rows.filter(row => row.status === 'ok');
+    const results = [];
+    let fatal = null;
+    const originalSearch = (document.querySelector('#evt-search') || {}).value || '';
+    const grid = document.querySelector('#evt-pc');
+    const scroller = grid ? getScroller(grid) : null;
+    const originalScroll = scroller ? scroller.scrollTop : 0;
+    const originalTeam = eventFilledUids();
+    let cleared = false;
+
+    try {
+      const pcTab = document.querySelector('#evt-seg [data-tab="pc"]');
+      if (pcTab && !pcTab.classList.contains('on')) {
+        pcTab.click();
+        await sleep(180);
+      }
+      await clearEventFilters();
+      try {
+        cleared = await clearEventTeamMembers();
+      } catch (e) {
+        fatal = '清空当前出战队伍失败：' + errText(e);
+      }
+      if (!cleared && !fatal) fatal = '未能清空当前出战队伍，请重试。';
+
+      if (!fatal) {
+        let addedCount = 0;
+        let closed = false;
+        for (const row of okRows) {
+          if (closed) {
+            results.push({ row: row, ok: false, reason: '界面已关闭' });
+            continue;
+          }
+          if (addedCount >= plan.maxSize) {
+            results.push({ row: row, ok: false, reason: '队伍已满' });
+            continue;
+          }
+          let success = null;
+          let lastReason = '';
+          for (const cand of row.candidates) {
+            let attempt;
+            try {
+              attempt = await tryAddEventCandidate(cand);
+            } catch (e) {
+              attempt = { ok: false, reason: errText(e) };
+            }
+            if (attempt.ok) {
+              success = cand;
+              if (attempt.closed) closed = true;
+              break;
+            }
+            lastReason = attempt.reason || '无法加入';
+            if (attempt.closed) { closed = true; break; }
+          }
+          if (success) {
+            results.push({ row: row, ok: true });
+            addedCount++;
+          } else {
+            results.push({ row: row, ok: false, reason: lastReason || '没有可用个体' });
+          }
+        }
+        if (!closed && eventPickerOpen()) {
+          const finalUids = eventFilledUids();
+          results.forEach(item => {
+            if (item.ok && finalUids.indexOf(String(item.row.chosen.uid)) === -1) {
+              item.ok = false;
+              item.reason = '被出战规则替换或移除';
+            }
+          });
+        }
+      } else {
+        okRows.forEach(row => results.push({ row: row, ok: false, reason: '导入中断' }));
+        // Best effort: put owned members that were removed back into the event team.
+        for (const uid of originalTeam) {
+          if (!eventPickerOpen()) break;
+          const read = await readSaveFresh();
+          if (read.error) break;
+          const mon = read.save.mons.find(m => String(m.uid) === String(uid));
+          if (mon) {
+            try { await tryAddEventCandidate({ uid: mon.uid, id: mon.id }); } catch (e) { /* ignore */ }
+          }
+        }
+      }
+    } catch (e) {
+      if (!fatal) fatal = '导入出错：' + errText(e);
+      while (results.length < okRows.length) {
+        results.push({ row: okRows[results.length], ok: false, reason: '导入中断' });
+      }
+    } finally {
+      if (eventPickerOpen()) {
+        try {
+          setEventSearch(originalSearch);
+          await sleep(140);
+          const sc = getScroller(document.querySelector('#evt-pc'));
+          if (sc) sc.scrollTop = originalScroll;
+        } catch (e) { /* ignore */ }
+      }
+    }
+    return { results: results, fatal: fatal };
+  }
+
+  async function onImportClick() {
+    if (!dialog || dialog.busy) return;
+    ensureUi();
+    if (dialog.kind === 'team' && !teamScreenActive()) {
+      setDialogResult('队伍界面已关闭，请重新打开队伍界面后再试。', true);
+      return;
+    }
+    if (dialog.kind === 'event' && !eventPickerOpen()) {
+      setDialogResult('出战界面已关闭，请重新打开后再试。', true);
+      return;
+    }
+    const read = await readSaveFresh();
+    if (!dialog) return;
+    if (read.error) {
+      setDialogResult(read.error === 'NO_SAVE' ? '未找到本机存档。' : '存档读取失败，请刷新页面后重试。', true);
+      return;
+    }
+    const parsed = core.parseTeamText(ui.input.value);
+    const plan = core.planImport(parsed.tokens, read.save, dialog.maxSize, dialog.kind);
+    dialog.plan = plan;
+    const okRows = plan.rows.filter(row => row.status === 'ok');
+    if (!okRows.length) {
+      renderRows(plan);
+      ui.summary.textContent = '没有可导入的宝可梦，请检查名称或库存。';
+      ui.importBtn.disabled = true;
+      return;
+    }
+
+    dialog.busy = true;
+    ui.input.disabled = true;
+    ui.importBtn.disabled = true;
+    ui.importBtn.textContent = '导入中…';
+    ui.cancelBtn.disabled = true;
+    ui.closeBtn.disabled = true;
+    ui.result.textContent = '正在导入队伍，请不要操作页面…';
+    ui.result.classList.remove('ok', 'error');
+
+    let outcome = null;
+    try {
+      outcome = dialog.kind === 'team' ? await performTeamImport(plan) : await performEventImport(plan);
+    } catch (e) {
+      outcome = {
+        results: okRows.map(row => ({ row: row, ok: false, reason: '导入出错' })),
+        fatal: '导入出错：' + errText(e)
+      };
+    }
+
+    if (!dialog) return;
+    const kind = dialog.kind;
+    dialog.busy = false;
+    ui.input.disabled = false;
+    ui.cancelBtn.disabled = false;
+    ui.closeBtn.disabled = false;
+
+    const added = outcome.results.filter(item => item.ok);
+    const failed = outcome.results.filter(item => !item.ok);
+    const unresolved = plan.rows.filter(row => row.status === 'unrecognized');
+    const over = plan.rows.filter(row => row.status === 'over');
+    const missing = plan.rows.filter(row => row.status === 'missing' || row.status === 'used');
+
+    if (!outcome.fatal && !failed.length && !unresolved.length && !over.length && !missing.length) {
+      closeDialog();
+      showToast((kind === 'team' ? '已导入队伍：' : '已导入出战队伍：') + added.length + ' 只宝可梦');
+      return;
+    }
+    const resultMap = new Map();
+    outcome.results.forEach(item => resultMap.set(item.row, { ok: item.ok, reason: item.reason || '' }));
+    renderRows(plan, resultMap);
+    const pieces = [];
+    if (outcome.fatal) pieces.push(outcome.fatal);
+    if (failed.length) pieces.push('未加入：' + failed.slice(0, 3).map(item => item.row.token.raw).join('、') + (failed.length > 3 ? ' 等 ' + failed.length + ' 项' : ''));
+    if (missing.length) pieces.push('未拥有：' + missing.slice(0, 3).map(row => row.token.raw).join('、') + (missing.length > 3 ? ' 等 ' + missing.length + ' 项' : ''));
+    if (unresolved.length) pieces.push('未识别：' + unresolved.slice(0, 3).map(row => row.token.raw).join('、') + (unresolved.length > 3 ? ' 等 ' + unresolved.length + ' 项' : ''));
+    if (over.length) pieces.push('超出上限 ' + over.length + ' 项');
+    setDialogResult('已导入 ' + added.length + ' 只' + (pieces.length ? '；' + pieces.join('；') : ''), failed.length > 0 || unresolved.length > 0 || missing.length > 0 || over.length > 0 || !!outcome.fatal);
+    ui.importBtn.disabled = false;
+    ui.importBtn.textContent = '重新导入';
+    ui.summary.textContent = '已导入 ' + added.length + ' / 上限 ' + plan.maxSize + ' 只';
+  }
+
+  function initPlusOneSetting() {
+    try {
+      chrome.storage.local.get({ plusOne: false, plusAll: true }, items => {
+        plusOne = !!(items && items.plusOne);
+        plusAll = !(items && items.plusAll === false);
+        syncPlusButtons();
+      });
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== 'local' || !changes) return;
+        if (changes.plusOne) plusOne = !!changes.plusOne.newValue;
+        if (changes.plusAll) plusAll = changes.plusAll.newValue !== false;
+        if (changes.plusOne || changes.plusAll) syncPlusButtons();
+      });
+    } catch (e) { /* extension context may be unavailable */ }
+  }
+
+  function startSync() {
+    ensurePageStyle();
+    syncUi();
+    initPlusOneSetting();
+    setInterval(syncUi, 250);
+  }
+
+  window.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && dialog) {
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      if (!dialog.busy) closeDialog();
+    }
+  }, true);
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', startSync);
+  } else {
+    startSync();
+  }
+})();

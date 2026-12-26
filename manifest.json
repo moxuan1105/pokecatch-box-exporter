@@ -1,0 +1,61 @@
+{
+  "manifest_version": 3,
+  "name": "PokeCatch Box 导出",
+  "short_name": "PC Box 导出",
+  "version": "1.4.2",
+  "description": "导出 PokeCatch Box、快速导入队伍、被遮挡/后台继续推进地图，并独立控制列表快捷 +1 与一键「全部 +1」（PokeCatch 与 Poke'Boom）。",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": [
+    "https://pokecatch-online.app/*",
+    "https://pokeboom-online.club/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://pokecatch-online.app/*",
+        "http://127.0.0.1/*",
+        "http://localhost/*"
+      ],
+      "js": ["bg-run-hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://pokecatch-online.app/*",
+        "http://127.0.0.1/*",
+        "http://localhost/*"
+      ],
+      "js": ["bg-run-bridge.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://pokecatch-online.app/*",
+        "https://pokeboom-online.club/*",
+        "http://127.0.0.1/*",
+        "http://localhost/*"
+      ],
+      "js": ["dex-data.js", "team-core.js", "content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "导出 PokeCatch Box",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  }
+}
