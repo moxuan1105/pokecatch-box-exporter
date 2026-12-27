@@ -20,11 +20,11 @@
 打开游戏并进入可游玩状态后，点击工具栏中的扩展图标：
 
 - **PokeCatch**（`https://pokecatch-online.app/`，含本地镜像 `http://127.0.0.1` / `http://localhost`）：
-  - 导出 `pokecatch-box.json`（可在攻略站「我的 Box」导入）、复制 JSON、备份完整存档；导出文件名带时间戳，如 `pokecatch-box-261226153045.json`、`pokecatch-save-backup-261226153045.json`；
+  - 导出 `pokecatch-box.json`（可在攻略站「我的 Box」导入）、复制 JSON、备份完整存档；导出文件名带时间戳，如 `pokecatch-box-261226153045.json`、`pokecatch-save-backup-261226153045.json`；Box JSON 顶层带有 `game: "pokecatch"` 标记来源；
   - 「被遮挡 / 后台时继续推进地图」开关；
   - 「列表快捷 +1 基础形态」与「显示「全部 +1」一键按钮」两个**相互独立**的开关。
 - **Poke'Boom**（`https://pokeboom-online.club/`）：
-  - 支持导出 Box JSON（`pokeboom-box-<时间戳>.json`，格式同为 `pc-box-1`）与备份完整存档（读取本机 IndexedDB `pokeboom-local-first-v1`），同样可在攻略站「我的 Box」导入；攻略站图鉴暂未收录的特殊形态会被跳过并在面板中提示数量；
+  - 支持导出 Box JSON（`pokeboom-box-<时间戳>.json`，格式同为 `pc-box-1`，顶层带 `game: "pokeboom"` 标记来源）与备份完整存档（读取本机 IndexedDB `pokeboom-local-first-v1`），同样可在攻略站「我的 Box」导入；攻略站图鉴暂未收录的特殊形态会被跳过并在面板中提示数量；
   - 支持快速导入队伍、列表快捷 +1、全部 +1；
   - 不支持后台推进地图，面板中会有相应提示。
 
