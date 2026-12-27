@@ -148,6 +148,67 @@
     return box;
   }
 
+  // The guide's importer rejects the whole file when it meets a species it does
+  // not know. Drop those entries (and remap the indices that point at them) so
+  // the export stays importable.
+  function knownIds() {
+    var dex = (typeof globalThis !== 'undefined' ? globalThis : {}).PokeCatchTeamDex;
+    if (!dex || !dex.nums) return null;
+    var set = new Set();
+    Object.keys(dex.nums).forEach(function (id) { set.add(Number(id)); });
+    return set;
+  }
+
+  function trimToKnown(box, known) {
+    if (!box || !known || !known.size) return { box: box, skipped: 0 };
+    var kept = [];
+    var remap = new Map();
+    var skipped = 0;
+    box.mons.forEach(function (mon, index) {
+      if (known.has(Number(mon.id))) {
+        remap.set(index, kept.length);
+        kept.push(mon);
+      } else {
+        skipped++;
+      }
+    });
+    if (!skipped) return { box: box, skipped: 0 };
+    var mapTeam = function (team) {
+      if (!Array.isArray(team)) return [];
+      var out = [];
+      team.forEach(function (i) {
+        if (remap.has(i)) out.push(remap.get(i));
+      });
+      return out.filter(function (value, i, arr) { return arr.indexOf(value) === i; });
+    };
+    box.mons = kept;
+    if (box.underground && box.underground.assignments) {
+      var assignments = box.underground.assignments;
+      if (assignments.road) assignments.road = mapTeam(assignments.road);
+      if (assignments.raid) assignments.raid = mapTeam(assignments.raid);
+      if (assignments.drafts) assignments.drafts = assignments.drafts.map(mapTeam);
+    }
+    if (box.factoryIndices) {
+      box.factoryIndices = box.factoryIndices
+        .filter(function (i) { return remap.has(i); })
+        .map(function (i) { return remap.get(i); });
+    }
+    var trimIds = function (ids) {
+      if (!Array.isArray(ids)) return ids;
+      return ids.filter(function (id) { return known.has(Number(id)); });
+    };
+    if (box.shinyDex) box.shinyDex = trimIds(box.shinyDex);
+    if (box.dexDisplay) {
+      if (box.dexDisplay.caught) box.dexDisplay.caught = trimIds(box.dexDisplay.caught);
+      if (box.dexDisplay.seen) box.dexDisplay.seen = trimIds(box.dexDisplay.seen);
+      if (box.dexDisplay.shiny) {
+        if (box.dexDisplay.shiny.caught) box.dexDisplay.shiny.caught = trimIds(box.dexDisplay.shiny.caught);
+        if (box.dexDisplay.shiny.seen) box.dexDisplay.shiny.seen = trimIds(box.dexDisplay.shiny.seen);
+      }
+    }
+    return { box: box, skipped: skipped };
+  }
+
   function summarize(box) {
     var mons = box && Array.isArray(box.mons) ? box.mons : [];
     var count = function (fn) { return mons.filter(fn).length; };
@@ -164,7 +225,14 @@
     };
   }
 
-  var api = { SAVE_KEY: SAVE_KEY, BOX_FORMAT: BOX_FORMAT, pickBox: pickBox, summarize: summarize };
+  var api = {
+    SAVE_KEY: SAVE_KEY,
+    BOX_FORMAT: BOX_FORMAT,
+    pickBox: pickBox,
+    summarize: summarize,
+    knownIds: knownIds,
+    trimToKnown: trimToKnown
+  };
   root.PokeCatchBox = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -99,8 +99,10 @@
       if (!game) return { ok: false, code: 'NO_SAVE' };
       var helper = root.PokeCatchBox;
       if (!helper || typeof helper.pickBox !== 'function') return { ok: false, code: 'NO_HELPER' };
-      var box = helper.pickBox(buildSave(game));
-      return { ok: true, box: box };
+      // The guide rejects the whole file when it meets an unknown species, so
+      // drop those entries before handing the box over.
+      var trimmed = helper.trimToKnown(helper.pickBox(buildSave(game)), helper.knownIds());
+      return { ok: true, box: trimmed.box, skipped: trimmed.skipped };
     } catch (e) {
       return { ok: false, code: 'EXTRACT_FAILED', message: String((e && e.message) || e) };
     }

@@ -4,6 +4,7 @@
   var els = {};
   var currentTab = null;
   var currentBox = null;
+  var skippedMons = 0;
   var bgRunEnabled = false;
   var bgRunHintToken = 0;
   var plusOneEnabled = false;
@@ -148,6 +149,7 @@
 
   async function refresh() {
     currentBox = null;
+    skippedMons = 0;
     clearStatus();
     showOnly('loading');
 
@@ -183,6 +185,7 @@
       }
       if (boom && boom.ok && boom.box) {
         currentBox = boom.box;
+        skippedMons = boom.skipped || 0;
         renderBox(currentBox);
         setStatus('已读取 Poke\'Boom 本机存档（IndexedDB），可导出 Box JSON 或备份存档。');
         showOnly('content');
@@ -216,6 +219,7 @@
     }
 
     currentBox = result.box;
+    skippedMons = result.skipped || 0;
     renderBox(currentBox);
     showOnly('content');
   }
@@ -290,10 +294,15 @@
       var s = PokeCatchBox.summarize(currentBox);
       var name = isPokeboomUrl(currentTab && currentTab.url) ? 'pokeboom-box.json' : 'pokecatch-box.json';
       downloadText(name, JSON.stringify(currentBox));
-      setStatus('已导出 ' + name + '（' + s.total.toLocaleString('en-US') + ' 只）');
+      setStatus('已导出 ' + name + '（' + s.total.toLocaleString('en-US') + ' 只）' + skippedNote());
     } catch (e) {
       setStatus('下载失败：' + describeError(e), true);
     }
+  }
+
+  function skippedNote() {
+    if (!skippedMons) return '';
+    return '；另有 ' + skippedMons.toLocaleString('en-US') + ' 只攻略站图鉴暂未收录的特殊形态未导出';
   }
 
   async function copyJson() {
