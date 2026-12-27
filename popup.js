@@ -261,7 +261,7 @@
   function timestamp() {
     var d = new Date();
     var pad = function (n) { return String(n).padStart(2, '0'); };
-    return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' +
+    return String(d.getFullYear()).slice(2) + pad(d.getMonth() + 1) + pad(d.getDate()) +
       pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
   }
 
@@ -292,7 +292,9 @@
     clearStatus();
     try {
       var s = PokeCatchBox.summarize(currentBox);
-      var name = isPokeboomUrl(currentTab && currentTab.url) ? 'pokeboom-box.json' : 'pokecatch-box.json';
+      var stamp = timestamp();
+      var base = isPokeboomUrl(currentTab && currentTab.url) ? 'pokeboom-box' : 'pokecatch-box';
+      var name = base + '-' + stamp + '.json';
       downloadText(name, JSON.stringify(currentBox));
       setStatus('已导出 ' + name + '（' + s.total.toLocaleString('en-US') + ' 只）' + skippedNote());
     } catch (e) {
