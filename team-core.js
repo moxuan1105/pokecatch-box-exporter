@@ -135,6 +135,18 @@
     }).filter(Boolean);
   }
 
+  function isCopiedHeader(line, lineCount) {
+    if (lineCount < 2) return false;
+    // Headers copied from the guide (e.g. "宝可方块首领推荐队 · 铁掌力士 · 酸",
+    // "推荐编队 · 胜率 85.0% · 自动替换已开", "Ch.12 · 关都") can contain a
+    // species name that is the boss/context, not a team member.
+    if (/^(?:宝可方块首领推荐队|推荐编队|推荐队|糖果工厂推荐队|世界首领|Ch\.|队伍)/i.test(line)) return true;
+    // Generic guide header: dot-separated caption with no "/" team delimiter
+    // and no parenthesized level/rank hints.
+    if (/·/.test(line) && !/[\/／]/.test(line) && !/\([^)]*\)|（[^）]*）/.test(line)) return true;
+    return false;
+  }
+
   function parseTeamText(text) {
     const input = String(text == null ? '' : text).trim();
     const tokens = [];
@@ -154,9 +166,14 @@
 
     const lines = input.replace(/\r\n?/g, '\n').split('\n');
     let previous = null;
+    let firstNonEmpty = true;
     for (let i = 0; i < lines.length; i++) {
       let line = lines[i].trim();
       if (!line) continue;
+      if (firstNonEmpty) {
+        firstNonEmpty = false;
+        if (isCopiedHeader(line, lines.length)) continue;
+      }
 
       if (/^Shiny\s*[:：]\s*Yes/i.test(line)) {
         if (previous) previous.hints.shiny = true;
