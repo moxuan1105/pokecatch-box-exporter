@@ -55,7 +55,11 @@
     const s = String(text || '');
     const levelMatch = /Lv\.?\s*(\d{1,3})/i.exec(s);
     const rankMatch = /(?:^|[·\s(（])R(\d+)(?![0-9A-Za-z])/i.exec(s);
-    const shiny = /闪|★|✨/.test(s) ||
+    // "闪" is a shiny marker only as a standalone token (闪 / 闪光 / 异色),
+    // not inside a species name such as 闪电鸟.
+    const shiny = /闪光|异色|★|✨/.test(s) ||
+      /^闪(?!电)/.test(s) ||
+      /(?:[\s·(（\[【])闪(?=$|[\s·)）\]】])/.test(s) ||
       /(?:^|[·\s(（])S(?=$|[·\s)）])/.test(s) ||
       /(?:^|[·\s(（])shiny(?=$|[·\s)）])|^shiny\s/i.test(s);
     return {
@@ -67,10 +71,11 @@
 
   function cleanDecorations(text) {
     let s = String(text || '').trim();
-    s = s.replace(/^\s*(?:shiny|闪光|异色|★|✨|闪)\s*/i, '');
+    s = s.replace(/^\s*(?:shiny(?=\s)|闪光|异色|★|✨|闪(?=\s))/i, '');
     s = s.replace(/\s*[@＠][^]*$/, '');
     s = s.replace(/\s*(?:Lv\.?\s*\d{1,3}|R\d+)\s*$/i, '');
     s = s.replace(/[★✨]\s*$/g, '');
+    s = s.replace(/[\s·]+(?:闪光?|异色)\s*$/g, '');
     return s.trim();
   }
 
@@ -88,6 +93,7 @@
     };
 
     push(cleaned);
+    if (/^闪(?!光)/.test(cleaned)) push(cleaned.slice(1));
 
     const parenRe = /[\(（\[【]([^\)）\]】]+)[\)）\]】]/g;
     let match;
