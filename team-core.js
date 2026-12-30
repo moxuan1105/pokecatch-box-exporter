@@ -146,7 +146,7 @@
     // Headers copied from the guide (e.g. "宝可方块首领推荐队 · 铁掌力士 · 酸",
     // "推荐编队 · 胜率 85.0% · 自动替换已开", "Ch.12 · 关都") can contain a
     // species name that is the boss/context, not a team member.
-    if (/^(?:宝可方块首领推荐队|推荐编队|推荐队|糖果工厂推荐队|世界首领|Ch\.|队伍)/i.test(line)) return true;
+    if (/^(?:宝可方块首领推荐队|推荐编队|推荐队|糖果工厂推荐队|世界首领|挖矿一图流|Mining One-Page|Ch\.|队伍)/i.test(line)) return true;
     // Generic guide header: dot-separated caption with no "/" team delimiter
     // and no parenthesized level/rank hints.
     if (/·/.test(line) && !/[\/／]/.test(line) && !/\([^)]*\)|（[^）]*）/.test(line)) return true;
@@ -282,9 +282,9 @@
           fallback: Number(m.id) !== sid,
           caughtAt: Number(m.caughtAt) || 0,
           key: [
-            shinyWanted && m.shiny ? 1 : 0,
             isBusy ? 0 : 1,
             isAway ? 0 : 1,
+            shinyWanted && m.shiny ? 1 : 0,
             Number(m.rank) || 0,
             Number(m.level) || 0,
             m.shiny ? 1 : 0,
