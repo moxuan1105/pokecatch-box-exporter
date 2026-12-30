@@ -587,6 +587,10 @@
 
   var ugBtnEnabled = true;
   var ugBusy = false;
+  var evtBtnEnabled = true;
+  var evtBusy = false;
+  var evtCatalogCache = null;
+  var evtCatalogAt = 0;
   var ugPanelEl = null;
   var UG_THEMES = [
     'flooded', 'volcanic', 'crystal', 'dark', 'ancient', 'galleries',
@@ -929,17 +933,282 @@
 
   function initUgButtonSetting() {
     try {
-      chrome.storage.local.get({ ugServerButton: true }, items => {
+      chrome.storage.local.get({ ugServerButton: true, evtServerButton: true }, items => {
         ugBtnEnabled = !(items && items.ugServerButton === false);
+        evtBtnEnabled = !(items && items.evtServerButton === false);
         ensureUgServerButton();
+        ensureEventServerButton();
       });
       chrome.storage.onChanged.addListener((changes, area) => {
-        if (area === 'local' && changes && changes.ugServerButton) {
+        if (area !== 'local' || !changes) return;
+        if (changes.ugServerButton) {
           ugBtnEnabled = changes.ugServerButton.newValue !== false;
           ensureUgServerButton();
         }
+        if (changes.evtServerButton) {
+          evtBtnEnabled = changes.evtServerButton.newValue !== false;
+          ensureEventServerButton();
+        }
       });
     } catch (e) { /* ignore */ }
+  }
+
+  function evtBossInfo() {
+    const pick = document.querySelector('#evt-pick.open');
+    if (!pick) return null;
+    const head = pick.querySelector('#evt-pick-head');
+    if (!head) return null;
+    if (!head.querySelector('#evt-moves')) return null;
+    const img = head.querySelector('.evt-leg img');
+    const src = img ? (img.getAttribute('src') || img.getAttribute('data-src') || img.src || '') : '';
+    const match = /assets\/pokemon\/(?:shiny\/)?(\d+)\.png/.exec(src);
+    if (!match) return null;
+    const bossId = Number(match[1]);
+    if (!Number.isFinite(bossId) || bossId <= 0) return null;
+    const h2 = head.querySelector('h2');
+    const title = h2 ? h2.textContent.replace(/\s+/g, ' ').trim() : '';
+    let tier = 0;
+    let encounter = '';
+    const roman = /(?:精英|Élite|Elite)\s*(IV|III|II|V|I)\b/i.exec(title);
+    if (roman) {
+      tier = { I: 1, II: 2, III: 3, IV: 4, V: 5 }[roman[1].toUpperCase()] || 0;
+    } else if (/✨|异色|Chromatique|Shiny|Capture/i.test(title)) {
+      encounter = 'chroma';
+    } else if (/超级|Méga|Mega/i.test(title)) {
+      encounter = 'mega';
+    }
+    return { bossId: bossId, title: title, tier: tier, encounter: encounter };
+  }
+
+  function evtMatchTarget(catalog, info) {
+    const mode = catalog && (catalog.modes || []).find(m => m.id === 'elite');
+    if (!mode) return null;
+    let candidates = (mode.targets || []).filter(item => item.target && item.target.id === info.bossId);
+    if (!candidates.length) {
+      candidates = (mode.targets || []).filter(item => {
+        const name = String(item.label || '').split('·')[0].trim();
+        return name && info.title.indexOf(name) !== -1;
+      });
+    }
+    if (!candidates.length) return null;
+    const pick = pattern => candidates.find(item => {
+      const t = item.target;
+      if (info.tier > 0) return t.tier === info.tier && !t.encounter;
+      if (info.encounter === 'chroma') return t.encounter === 'chroma';
+      if (info.encounter === 'mega') return t.encounter === 'mega';
+      return pattern(t);
+    });
+    if (info.tier > 0) return pick(() => false);
+    if (info.encounter === 'chroma') return pick(() => false);
+    if (info.encounter === 'mega') return pick(() => false);
+    return pick(t => t.tier === 0 && t.encounter === 'zone') ||
+      pick(t => t.tier === 0 && t.encounter === 'roam') ||
+      candidates[0];
+  }
+
+  function evtTeamFromOrder(order, box) {
+    const names = ugNameMap();
+    const members = (order || []).map(key => {
+      if (!/^srv-[a-f0-9]+:\d+$/.test(String(key))) return '';
+      const index = Number(String(key).split(':')[1]);
+      const mon = box.mons && box.mons[index];
+      if (!mon) return '';
+      const name = names[mon.id] || ('#' + mon.id);
+      return name + (mon.shiny ? '★' : '');
+    }).filter(Boolean);
+    return members;
+  }
+
+  function showEvtResults(report, box, label, targetLabel) {
+    const plans = (report.plans || []).slice(0, 3);
+    const panel = ensureUgPanel();
+    panel.innerHTML = '';
+    const head = document.createElement('h3');
+    head.textContent = '神兽挑战 · 服务端推荐';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = '×';
+    close.title = '关闭';
+    close.addEventListener('click', hideUgPanel);
+    head.appendChild(close);
+    panel.appendChild(head);
+    const sub = document.createElement('p');
+    sub.className = 'pcie-ug-msg';
+    sub.textContent = (targetLabel || label || '') + ' · 共 ' + plans.length + ' 组推荐队';
+    panel.appendChild(sub);
+    if (!plans.length) {
+      setUgPanelMessage('求解完成，但当前库存没有可用方案。');
+      return;
+    }
+    const lines = [];
+    plans.forEach((plan, i) => {
+      const members = evtTeamFromOrder(plan.order, box);
+      const title = '方案 ' + (i + 1) + ' · ' + (targetLabel || label || '');
+      const text = '推荐队 · ' + title + '\n' + members.join('、');
+      lines.push(text);
+      const row = document.createElement('div');
+      row.className = 'pcie-ug-row';
+      const info = document.createElement('span');
+      const b = document.createElement('b');
+      b.textContent = '方案 ' + (i + 1) + (i === 0 ? '（首选）' : '');
+      info.appendChild(b);
+      info.appendChild(document.createTextNode(' · ' + (members.join('、') || '含借入/客座成员，需自行补齐')));
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pcie-ug-copy';
+      btn.textContent = '复制';
+      btn.addEventListener('click', async () => {
+        btn.textContent = (await ugCopyText(text)) ? '已复制' : '复制失败';
+        setTimeout(() => { btn.textContent = '复制'; }, 1500);
+      });
+      row.appendChild(info);
+      row.appendChild(btn);
+      panel.appendChild(row);
+    });
+    const fill = document.createElement('button');
+    fill.type = 'button';
+    fill.className = 'pcie-ug-all';
+    fill.textContent = '将首选队伍填入「导入队伍」';
+    fill.addEventListener('click', () => {
+      try {
+        if (!eventPickerOpen()) {
+          setUgPanelMessage('出战界面已关闭，请重新打开后再试。', true);
+          return;
+        }
+        hideUgPanel();
+        openDialog('event');
+        if (ui && ui.input) {
+          ui.input.value = lines[0];
+          renderPreview();
+        }
+      } catch (e) {
+        setUgPanelMessage('填入导入队伍失败：' + String((e && e.message) || e), true);
+      }
+    });
+    panel.appendChild(fill);
+  }
+
+  async function loadEvtCatalog(base, headers) {
+    if (evtCatalogCache && Date.now() - evtCatalogAt < 300000) return evtCatalogCache;
+    const res = await ugServerFetch(new URL('catalog', base).href, { headers: headers });
+    if (!res.ok) throw new Error(res.status === 401 ? '服务端令牌无效，请在插件弹窗更新令牌。' : ('读取服务端目标失败：HTTP ' + res.status));
+    evtCatalogCache = res.data;
+    evtCatalogAt = Date.now();
+    return evtCatalogCache;
+  }
+
+  async function runEvtServerSolve() {
+    const settings = await readUgSettings();
+    const base = ugNormalizeBase(settings.serverUrl);
+    const token = String(settings.serverToken || '').trim();
+    if (!base || !token) {
+      setUgPanelMessage('请先在插件弹窗中填写服务端地址与 API 令牌。', true);
+      return;
+    }
+    const info = evtBossInfo();
+    if (!info) {
+      setUgPanelMessage('无法识别当前神兽挑战目标，请重新打开队伍界面后重试。', true);
+      return;
+    }
+    let box;
+    try {
+      box = readUgBox();
+    } catch (e) {
+      setUgPanelMessage(String((e && e.message) || e), true);
+      return;
+    }
+    evtBusy = true;
+    syncEvtButton();
+    setUgPanelMessage('正在读取挑战目标并提交服务端计算…');
+    try {
+      const headers = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token };
+      const catalog = await loadEvtCatalog(base, headers);
+      const matched = evtMatchTarget(catalog, info);
+      if (!matched) {
+        setUgPanelMessage('攻略站数据中未找到该首领目标（#' + info.bossId + '），暂无法计算。', true);
+        return;
+      }
+      const rulesRes = await ugServerFetch(new URL('rules', base).href, { headers: headers });
+      if (!rulesRes.ok) throw new Error(rulesRes.status === 401 ? '服务端令牌无效，请在插件弹窗更新令牌。' : ('读取服务端规则失败：HTTP ' + rulesRes.status));
+      const rules = rulesRes.data || {};
+      const body = {
+        mode: 'elite',
+        box: box,
+        target: matched.target,
+        quality: settings.ugQuality || 'quick',
+        gameVersion: rules.gameVersion,
+        build: rules.build
+      };
+      let res = await ugServerFetch(new URL('plan', base).href, { method: 'POST', headers: headers, body: JSON.stringify(body) });
+      let data = res.data || {};
+      if (!res.ok) {
+        const errText = { 401: '服务端令牌无效，请在插件弹窗更新令牌。', 409: '游戏 / 规则版本不一致，请更新服务端规则。', 503: '服务端繁忙，请稍后重试。' };
+        throw new Error(errText[res.status] || data.message || ('服务端返回 ' + res.status));
+      }
+      let report = data.report || null;
+      if (!report && data.jobId) {
+        setUgPanelMessage('服务端计算中（' + info.title + '）…');
+        const deadline = Date.now() + 180000;
+        while (!report && Date.now() < deadline) {
+          await sleep(1000);
+          const poll = await ugServerFetch(new URL(data.pollUrl || ('jobs/' + data.jobId), base).href, { headers: headers });
+          const job = poll.data || {};
+          if (!poll.ok) throw new Error('查询任务失败：HTTP ' + poll.status);
+          if (job.status === 'complete' || job.status === 'partial') report = job.report;
+          else if (job.status === 'failed' || job.status === 'cancelled') {
+            throw new Error(job.error === 'RULES_MISMATCH' ? '服务端规则版本不一致。' : ('服务端计算失败：' + (job.error || '未知错误')));
+          }
+        }
+        if (!report) throw new Error('服务端计算超时，请稍后重试。');
+      }
+      showEvtResults(report, box, matched.label, matched.label);
+    } catch (e) {
+      setUgPanelMessage('服务端计算失败：' + String((e && e.message) || e), true);
+    } finally {
+      evtBusy = false;
+      syncEvtButton();
+    }
+  }
+
+  function syncEvtButton() {
+    const btn = document.getElementById('pcie-evt-server-btn');
+    if (btn) {
+      btn.textContent = evtBusy ? '计算中…' : '服务端计算';
+      btn.classList.toggle('busy', evtBusy);
+      btn.disabled = evtBusy;
+    }
+  }
+
+  function ensureEventServerButton() {
+    const pick = document.querySelector('#evt-pick.open');
+    const head = pick && pick.querySelector('#evt-pick-head');
+    const existing = head && head.querySelector('#pcie-evt-server-btn');
+    const info = head ? evtBossInfo() : null;
+    if (!evtBtnEnabled || !head || !info) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (existing) {
+      syncEvtButton();
+      return;
+    }
+    const btn = document.createElement('button');
+    btn.id = 'pcie-evt-server-btn';
+    btn.type = 'button';
+    btn.className = 'btn small gold pcie-ug-solve-btn pcie-import-btn';
+    btn.textContent = evtBusy ? '计算中…' : '服务端计算';
+    btn.title = '按当前神兽挑战首领与难度，请求服务端计算推荐队伍';
+    btn.addEventListener('pointerdown', event => event.stopPropagation());
+    btn.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!evtBusy) runEvtServerSolve();
+    });
+    const sum = head.querySelector('.map-sum');
+    const opt = sum && sum.querySelector('#evt-opt');
+    if (sum && opt && opt.parentElement === sum) sum.insertBefore(btn, opt);
+    else if (sum) sum.appendChild(btn);
+    else head.appendChild(btn);
   }
 
   function readSaveCached() {
@@ -1450,6 +1719,7 @@
     ensureTeamButton();
     ensureEventButton();
     ensureUgServerButton();
+    ensureEventServerButton();
     syncPlusButtons();
     syncCloseLoopsButton();
     if (IS_BOOM && (plusOne || plusAll) && teamScreenActive() && !pbSaveRefreshing &&

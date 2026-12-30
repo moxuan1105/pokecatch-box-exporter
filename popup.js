@@ -11,6 +11,7 @@
   var plusAllEnabled = true;
   var closeLoopsEnabled = false;
   var ugServerButtonEnabled = true;
+  var evtServerButtonEnabled = true;
   var guideUrl = 'https://moxuan1105.github.io/pokecatch-online-guide/';
   var defaultServerUrl = 'https://test.yaohaiqing.top/api/underground/';
   var serverUrl = defaultServerUrl;
@@ -61,6 +62,8 @@
       closeLoopsHint: $('close-loops-hint'),
       ugServerBtnToggle: $('ug-server-btn-toggle'),
       ugServerBtnHint: $('ug-server-btn-hint'),
+      evtServerBtnToggle: $('evt-server-btn-toggle'),
+      evtServerBtnHint: $('evt-server-btn-hint'),
       caveSelects: [$('ug-cave-0'), $('ug-cave-1'), $('ug-cave-2'), $('ug-cave-3')],
       solveMode: $('solve-mode'),
       solveEngine: $('solve-engine'),
@@ -95,6 +98,7 @@
     if (els.closeLoops) els.closeLoops.addEventListener('click', closeAllLoops);
     if (els.closeLoopsToggle) els.closeLoopsToggle.addEventListener('change', onCloseLoopsChange);
     if (els.ugServerBtnToggle) els.ugServerBtnToggle.addEventListener('change', onUgServerButtonChange);
+    if (els.evtServerBtnToggle) els.evtServerBtnToggle.addEventListener('change', onEvtServerButtonChange);
     if (els.solveLocal) els.solveLocal.addEventListener('click', startSolve);
     if (els.copyLocalAll) els.copyLocalAll.addEventListener('click', copyAllLocalTeams);
     if (els.solveMode) els.solveMode.addEventListener('change', onSolveModeChange);
@@ -116,6 +120,7 @@
     initPlusAll();
     initCloseLoops();
     initUgServerButton();
+    initEvtServerButton();
   }
 
   async function initUgServerButton() {
@@ -125,6 +130,21 @@
     } catch (e) { /* ignore */ }
     if (els.ugServerBtnToggle) els.ugServerBtnToggle.checked = ugServerButtonEnabled;
     if (els.ugServerBtnHint) els.ugServerBtnHint.textContent = ugServerButtonEnabled ? '已开启：地下通道标题栏显示「服务端计算」按钮。' : '已关闭：地下通道不显示该按钮。';
+  }
+
+  async function initEvtServerButton() {
+    try {
+      var saved = await chrome.storage.local.get(['evtServerButton']);
+      evtServerButtonEnabled = saved.evtServerButton !== false;
+    } catch (e) { /* ignore */ }
+    if (els.evtServerBtnToggle) els.evtServerBtnToggle.checked = evtServerButtonEnabled;
+    if (els.evtServerBtnHint) els.evtServerBtnHint.textContent = evtServerButtonEnabled ? '已开启：神兽挑战队伍界面显示「服务端计算」按钮。' : '已关闭：神兽挑战队伍界面不显示该按钮。';
+  }
+
+  async function onEvtServerButtonChange() {
+    evtServerButtonEnabled = !!(els.evtServerBtnToggle && els.evtServerBtnToggle.checked);
+    try { await chrome.storage.local.set({ evtServerButton: evtServerButtonEnabled }); } catch (e) { /* ignore */ }
+    if (els.evtServerBtnHint) els.evtServerBtnHint.textContent = evtServerButtonEnabled ? '已开启：神兽挑战队伍界面显示「服务端计算」按钮。' : '已关闭：神兽挑战队伍界面不显示该按钮。';
   }
 
   async function onUgServerButtonChange() {
