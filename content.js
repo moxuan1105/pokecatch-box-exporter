@@ -1068,24 +1068,28 @@
     const fill = document.createElement('button');
     fill.type = 'button';
     fill.className = 'pcie-ug-all';
-    fill.textContent = '将首选队伍填入「导入队伍」';
-    fill.addEventListener('click', () => {
-      try {
-        if (!eventPickerOpen()) {
-          setUgPanelMessage('出战界面已关闭，请重新打开后再试。', true);
-          return;
-        }
-        hideUgPanel();
-        openDialog('event');
-        if (ui && ui.input) {
-          ui.input.value = lines[0];
-          renderPreview();
-        }
-      } catch (e) {
-        setUgPanelMessage('填入导入队伍失败：' + String((e && e.message) || e), true);
-      }
-    });
+    fill.textContent = '导入首选队伍（安排上阵）';
+    fill.addEventListener('click', () => { autoEventImport(lines[0]).catch(() => {}); });
     panel.appendChild(fill);
+    return lines[0] || '';
+  }
+
+  async function autoEventImport(text) {
+    if (!text) return;
+    if (!eventPickerOpen()) {
+      setUgPanelMessage('出战界面已关闭，请重新打开后再试。', true);
+      return;
+    }
+    hideUgPanel();
+    openDialog('event');
+    ui.input.value = text;
+    await renderPreview();
+    if (!dialog) return;
+    if (!dialog.plan || !dialog.plan.rows.some(row => row.status === 'ok')) {
+      setDialogResult('推荐队成员不在当前库存或当前不可加入，无法自动上阵，请检查后手动导入。', true);
+      return;
+    }
+    await onImportClick();
   }
 
   async function loadEvtCatalog(base, headers) {
@@ -1161,7 +1165,11 @@
         }
         if (!report) throw new Error('服务端计算超时，请稍后重试。');
       }
-      showEvtResults(report, box, matched.label, matched.label);
+      const bestText = showEvtResults(report, box, matched.label, matched.label);
+      if (bestText && eventPickerOpen()) {
+        setUgPanelMessage('推荐已计算，正在自动安排上阵…');
+        await autoEventImport(bestText);
+      }
     } catch (e) {
       setUgPanelMessage('服务端计算失败：' + String((e && e.message) || e), true);
     } finally {
