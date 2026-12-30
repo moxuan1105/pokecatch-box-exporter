@@ -19,6 +19,7 @@
   let plusOne = false;
   let plusAll = true;
   let plusOneBusy = false;
+  let closeLoops = false;
   let loopsBusy = false;
   let saveCacheRaw = null;
   let saveCache = null;
@@ -789,7 +790,7 @@
 
   function syncCloseLoopsButton() {
     const head = document.querySelector('#screen-map.active .map-head');
-    if (!head) {
+    if (!closeLoops || !head) {
       $all('.pcie-close-loops-btn').forEach(btn => btn.remove());
       return;
     }
@@ -1878,16 +1879,20 @@
 
   function initPlusOneSetting() {
     try {
-      chrome.storage.local.get({ plusOne: false, plusAll: true }, items => {
+      chrome.storage.local.get({ plusOne: false, plusAll: true, closeLoops: false }, items => {
         plusOne = !!(items && items.plusOne);
         plusAll = !(items && items.plusAll === false);
+        closeLoops = !!(items && items.closeLoops);
         syncPlusButtons();
+        syncCloseLoopsButton();
       });
       chrome.storage.onChanged.addListener((changes, area) => {
         if (area !== 'local' || !changes) return;
         if (changes.plusOne) plusOne = !!changes.plusOne.newValue;
         if (changes.plusAll) plusAll = changes.plusAll.newValue !== false;
+        if (changes.closeLoops) closeLoops = !!changes.closeLoops.newValue;
         if (changes.plusOne || changes.plusAll) syncPlusButtons();
+        if (changes.closeLoops) syncCloseLoopsButton();
       });
     } catch (e) { /* extension context may be unavailable */ }
   }

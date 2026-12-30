@@ -47,7 +47,7 @@
         <button id="copy-json" class="btn" type="button">复制 JSON</button>
         <button id="backup-save" class="btn" type="button">备份完整存档</button>
       </div>
-      <button id="close-loops" class="btn" type="button">一键关闭所有循环</button>
+      <button id="close-loops" class="btn" type="button" hidden>一键关闭所有循环</button>
       <p id="status" class="status" role="status" aria-live="polite"></p>
       <p class="hint">「按当前 Box 生成地下阵容」会把当前 Box 写入攻略站的本机存储、打开地下通道页并自动触发「生成推荐」（条件不全时需手动补选）。导出的 <code>pokecatch-box.json</code> 也可在攻略站「我的 Box」页面导入。存档不会上传到服务器。</p>
 
@@ -110,6 +110,18 @@
       </div>
       <label class="switch" title="开启 / 关闭">
         <input id="plus-all-toggle" type="checkbox" role="switch" aria-label="显示一键 +1 按钮">
+        <span class="switch-track" aria-hidden="true"></span>
+      </label>
+    </section>
+
+    <section id="close-loops-card" class="setting-card" aria-label="是否显示一键关闭所有循环按钮">
+      <div class="setting-copy">
+        <strong>显示「一键关闭所有循环」按钮</strong>
+        <p>开启后，弹窗和游戏章节地图标题栏会显示「关闭全部循环」按钮，一键关闭所有地区已开启的章节循环。关闭后两处按钮都会隐藏。</p>
+        <small id="close-loops-hint" class="setting-hint" role="status" aria-live="polite"></small>
+      </div>
+      <label class="switch" title="开启 / 关闭">
+        <input id="close-loops-toggle" type="checkbox" role="switch" aria-label="显示一键关闭所有循环按钮">
         <span class="switch-track" aria-hidden="true"></span>
       </label>
     </section>

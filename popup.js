@@ -9,6 +9,7 @@
   var bgRunHintToken = 0;
   var plusOneEnabled = false;
   var plusAllEnabled = true;
+  var closeLoopsEnabled = false;
   var guideUrl = 'https://moxuan1105.github.io/pokecatch-online-guide/';
   var CAVES = [
     ['flooded', '淹没洞窟'], ['volcanic', '熔岩洞窟'], ['crystal', '结晶洞窟'],
@@ -46,6 +47,8 @@
       copyJson: $('copy-json'),
       backupSave: $('backup-save'),
       closeLoops: $('close-loops'),
+      closeLoopsToggle: $('close-loops-toggle'),
+      closeLoopsHint: $('close-loops-hint'),
       caveSelects: [$('ug-cave-0'), $('ug-cave-1'), $('ug-cave-2'), $('ug-cave-3')],
       ugQuality: $('ug-quality'),
       solveLocal: $('solve-local'),
@@ -68,6 +71,7 @@
     els.copyJson.addEventListener('click', copyJson);
     els.backupSave.addEventListener('click', backupSave);
     if (els.closeLoops) els.closeLoops.addEventListener('click', closeAllLoops);
+    if (els.closeLoopsToggle) els.closeLoopsToggle.addEventListener('change', onCloseLoopsChange);
     if (els.solveLocal) els.solveLocal.addEventListener('click', startLocalSolve);
     if (els.copyLocalAll) els.copyLocalAll.addEventListener('click', copyAllLocalTeams);
     chrome.runtime.onMessage.addListener(onSolverMessage);
@@ -80,6 +84,7 @@
     initBgRun();
     initPlusOne();
     initPlusAll();
+    initCloseLoops();
   }
 
   function showOnly(name) {
@@ -884,6 +889,43 @@
       if (els.plusAllHint) {
         els.plusAllHint.textContent = '保存失败：' + describeError(e);
         els.plusAllHint.classList.add('warn');
+      }
+    }
+  }
+
+  function applyCloseLoopsVisibility() {
+    if (els.closeLoops) els.closeLoops.hidden = !closeLoopsEnabled;
+    if (els.closeLoopsHint) {
+      els.closeLoopsHint.classList.remove('warn');
+      els.closeLoopsHint.textContent = closeLoopsEnabled
+        ? '已开启：弹窗和游戏章节地图标题栏会显示「关闭全部循环」按钮。'
+        : '';
+    }
+  }
+
+  async function initCloseLoops() {
+    try {
+      var stored = await chrome.storage.local.get({ closeLoops: false });
+      closeLoopsEnabled = !!(stored && stored.closeLoops);
+    } catch (e) {
+      closeLoopsEnabled = false;
+    }
+    if (els.closeLoopsToggle) els.closeLoopsToggle.checked = closeLoopsEnabled;
+    applyCloseLoopsVisibility();
+  }
+
+  async function onCloseLoopsChange() {
+    if (!els.closeLoopsToggle) return;
+    var next = !!els.closeLoopsToggle.checked;
+    try {
+      await chrome.storage.local.set({ closeLoops: next });
+      closeLoopsEnabled = next;
+      applyCloseLoopsVisibility();
+    } catch (e) {
+      els.closeLoopsToggle.checked = !next;
+      if (els.closeLoopsHint) {
+        els.closeLoopsHint.textContent = '保存失败：' + describeError(e);
+        els.closeLoopsHint.classList.add('warn');
       }
     }
   }
