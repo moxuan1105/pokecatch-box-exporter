@@ -9,6 +9,7 @@
   var bgRunHintToken = 0;
   var plusOneEnabled = false;
   var plusAllEnabled = true;
+  var guideUrl = 'https://moxuan1105.github.io/pokecatch-online-guide/';
 
   document.addEventListener('DOMContentLoaded', init);
 
@@ -30,6 +31,8 @@
       statUnder: $('stat-under'),
       statDaycare: $('stat-daycare'),
       undergroundLine: $('underground-line'),
+      planUnderground: $('plan-underground'),
+      guideUrl: $('guide-url'),
       exportBox: $('export-box'),
       copyJson: $('copy-json'),
       backupSave: $('backup-save'),
@@ -42,12 +45,15 @@
       plusAllHint: $('plus-all-hint'),
       plusAllCard: $('plus-all-card')
     };
+    if (els.planUnderground) els.planUnderground.addEventListener('click', planUnderground);
+    if (els.guideUrl) els.guideUrl.addEventListener('change', onGuideUrlChange);
     els.exportBox.addEventListener('click', exportBox);
     els.copyJson.addEventListener('click', copyJson);
     els.backupSave.addEventListener('click', backupSave);
     els.bgRunToggle.addEventListener('change', onBgRunChange);
     if (els.plusOneToggle) els.plusOneToggle.addEventListener('change', onPlusOneChange);
     if (els.plusAllToggle) els.plusAllToggle.addEventListener('change', onPlusAllChange);
+    initGuideUrl();
     refresh();
     initBgRun();
     initPlusOne();
@@ -253,6 +259,7 @@
       els.undergroundLine.hidden = true;
     }
     var empty = s.total === 0;
+    if (els.planUnderground) els.planUnderground.disabled = empty;
     els.exportBox.disabled = empty;
     els.copyJson.disabled = empty;
     if (empty) setStatus('当前 Box 为空，请先捕获宝可梦后再导出。', true);
@@ -299,6 +306,122 @@
       setStatus('已导出 ' + name + '（' + s.total.toLocaleString('en-US') + ' 只）' + skippedNote());
     } catch (e) {
       setStatus('下载失败：' + describeError(e), true);
+    }
+  }
+
+  function normalizeGuideUrl(value) {
+    if (!value) return null;
+    try {
+      var url = new URL(String(value).trim());
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+      url.hash = '';
+      url.search = '';
+      if (!url.pathname.endsWith('/')) url.pathname += '/';
+      return url.href;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function initGuideUrl() {
+    try {
+      var stored = await chrome.storage.local.get({ guideUrl: guideUrl });
+      guideUrl = normalizeGuideUrl(stored && stored.guideUrl) || guideUrl;
+    } catch (e) { /* keep default */ }
+    if (els.guideUrl) els.guideUrl.value = guideUrl;
+  }
+
+  async function onGuideUrlChange() {
+    if (!els.guideUrl) return;
+    var next = normalizeGuideUrl(els.guideUrl.value);
+    if (!next) {
+      els.guideUrl.value = guideUrl;
+      setStatus('攻略站地址无效，请填写 http:// 或 https:// 开头的地址。', true);
+      return;
+    }
+    guideUrl = next;
+    els.guideUrl.value = next;
+    try {
+      await chrome.storage.local.set({ guideUrl: next });
+      clearStatus();
+    } catch (e) {
+      setStatus('保存攻略站地址失败：' + describeError(e), true);
+    }
+  }
+
+  function waitForTabComplete(tabId) {
+    return new Promise(function (resolve, reject) {
+      var done = false;
+      var timer = setTimeout(function () {
+        finish(new Error('攻略站加载超时'));
+      }, 15000);
+      function finish(err) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        chrome.tabs.onUpdated.removeListener(onUpdated);
+        if (err) reject(err);
+        else resolve();
+      }
+      function onUpdated(id, info) {
+        if (id === tabId && info.status === 'complete') finish();
+      }
+      chrome.tabs.onUpdated.addListener(onUpdated);
+      chrome.tabs.get(tabId, function (tab) {
+        if (chrome.runtime.lastError) return;
+        if (tab && tab.status === 'complete') finish();
+      });
+    });
+  }
+
+  // Runs in the guide tab's origin. Matches docs/.vitepress/theme/utils/useBox.js
+  // and boxTeam/session.js: boxKey is the active Box, box-settings selects
+  // "My Box" for Underground on first render.
+  function writeGuideBox(boxJson, importId) {
+    var boxKey = 'pokecatch-guide:box:v1';
+    var settingsKey = 'pokecatch-guide:box-settings';
+    localStorage.setItem(boxKey, boxJson);
+    var fields = {};
+    try {
+      var old = JSON.parse(localStorage.getItem(settingsKey) || 'null');
+      if (old && old.revision === importId && old.fields && typeof old.fields === 'object') {
+        fields = old.fields;
+      }
+    } catch (e) { /* ignore */ }
+    fields['underground/source'] = 'box';
+    localStorage.setItem(settingsKey, JSON.stringify({ revision: importId, fields: fields }));
+  }
+
+  async function planUnderground() {
+    if (!currentBox) return;
+    clearStatus();
+    var base = normalizeGuideUrl(guideUrl);
+    if (!base) {
+      setStatus('攻略站地址无效，请在下方「攻略站地址」重新填写。', true);
+      return;
+    }
+    els.planUnderground.disabled = true;
+    try {
+      var importId = Date.now();
+      var snapshot = Object.assign({}, currentBox, { importId: importId });
+      var tab = await chrome.tabs.create({ url: base });
+      try {
+        await waitForTabComplete(tab.id);
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: writeGuideBox,
+          args: [JSON.stringify(snapshot), importId]
+        });
+      } catch (e) {
+        try { await chrome.tabs.remove(tab.id); } catch (ignored) { /* ignore */ }
+        throw new Error('无法写入攻略站本机存储，请确认该地址可访问：' + describeError(e));
+      }
+      await chrome.tabs.update(tab.id, { url: new URL('guide/underground', base).href });
+      setStatus('已写入 ' + PokeCatchBox.summarize(currentBox).total.toLocaleString('en-US') + ' 只，地下通道页打开后点「生成」即可。');
+    } catch (e) {
+      setStatus('打开地下配队失败：' + describeError(e), true);
+    } finally {
+      els.planUnderground.disabled = false;
     }
   }
 

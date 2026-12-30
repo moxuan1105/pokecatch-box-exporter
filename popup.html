@@ -41,13 +41,14 @@
         <p id="underground-line" class="underground-line" hidden></p>
       </div>
 
-      <button id="export-box" class="btn primary" type="button">导出 Box JSON</button>
+      <button id="plan-underground" class="btn primary" type="button">按当前 Box 生成地下阵容</button>
+      <button id="export-box" class="btn" type="button">导出 Box JSON</button>
       <div class="btn-row">
         <button id="copy-json" class="btn" type="button">复制 JSON</button>
         <button id="backup-save" class="btn" type="button">备份完整存档</button>
       </div>
       <p id="status" class="status" role="status" aria-live="polite"></p>
-      <p class="hint">导出的 <code>pokecatch-box.json</code> 可在攻略站「我的 Box」页面导入。文件只在本机生成，不会上传。</p>
+      <p class="hint">「按当前 Box 生成地下阵容」会把当前 Box 写入攻略站的本机存储并打开地下通道页，自动切到「我的 Box」，之后点「生成」即可。导出的 <code>pokecatch-box.json</code> 也可在攻略站「我的 Box」页面导入。存档不会上传到服务器。</p>
     </section>
 
     <p id="error" class="error" role="alert" hidden></p>
@@ -87,10 +88,18 @@
         <span class="switch-track" aria-hidden="true"></span>
       </label>
     </section>
+
+    <section class="setting-card" aria-label="攻略站地址">
+      <div class="setting-copy">
+        <strong>攻略站地址</strong>
+        <p>「按当前 Box 生成地下阵容」会把 Box 写入此地址的浏览器存储并打开地下通道页。只作用于当前浏览器，不上传存档。</p>
+        <input id="guide-url" type="url" spellcheck="false" placeholder="https://moxuan1105.github.io/pokecatch-online-guide/">
+      </div>
+    </section>
   </main>
 
   <footer class="footer">
-    Box 导出与备份只读取本机存档（PokeCatch 读 <code>gachamon-save-v1</code>，Poke'Boom 读 IndexedDB），不会上传；队伍导入与 +1 / 全部 +1 通过游戏界面完成，不会直接改写存档。导出的 Box 为 <code>pc-box-1</code> 格式，可在攻略站「我的 Box」导入。
+    Box 导出与备份只读取本机存档（PokeCatch 读 <code>gachamon-save-v1</code>，Poke'Boom 读 IndexedDB），不会上传；「按当前 Box 生成地下阵容」仅写入攻略站在本浏览器的存储，不上传到服务器。队伍导入与 +1 / 全部 +1 通过游戏界面完成，不会直接改写存档。导出的 Box 为 <code>pc-box-1</code> 格式，可在攻略站「我的 Box」导入。
   </footer>
 
   <script src="box.js"></script>
