@@ -686,12 +686,17 @@
   function readUgBox() {
     const cached = readSaveCached();
     const save = cached && cached.save;
-    if (!save) return null;
+    if (!save) throw new Error('未找到本机存档，请先进入游戏并进入可游玩状态。');
+    if (typeof PokeCatchBox === 'undefined' || !PokeCatchBox.pickBox) {
+      throw new Error('扩展存档解析模块未加载，请刷新游戏页后重试。');
+    }
     try {
       const picked = PokeCatchBox.trimToKnown(PokeCatchBox.pickBox(save), PokeCatchBox.knownIds());
       picked.box.game = 'pokecatch';
       return picked.box;
-    } catch (e) { return null; }
+    } catch (e) {
+      throw new Error('解析本机存档失败：' + String((e && e.message) || e));
+    }
   }
 
   function ugNameMap() {
@@ -830,9 +835,11 @@
       setUgPanelMessage('无法读取当前已开启探险位置的洞窟，请刷新游戏页后重试。', true);
       return;
     }
-    const box = readUgBox();
-    if (!box) {
-      setUgPanelMessage('未找到本机存档，请先进入游戏并进入可游玩状态。', true);
+    let box;
+    try {
+      box = readUgBox();
+    } catch (e) {
+      setUgPanelMessage(String((e && e.message) || e), true);
       return;
     }
     ugBusy = true;
