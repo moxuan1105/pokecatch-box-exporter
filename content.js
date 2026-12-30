@@ -612,6 +612,39 @@
     '陨石': 'meteor', '陨石洞窟': 'meteor'
   };
 
+  function ugServerFetch(url, options) {
+    return new Promise(function (resolve, reject) {
+      var payload = {
+        type: 'pcie-server-fetch',
+        url: String(url),
+        method: (options && options.method) || 'GET',
+        headers: (options && options.headers) || {},
+        body: options && options.body
+      };
+      try {
+        chrome.runtime.sendMessage(payload, function (response) {
+          if (chrome.runtime.lastError) {
+            reject(new Error(chrome.runtime.lastError.message || '扩展后台不可用，请刷新游戏页后重试'));
+            return;
+          }
+          if (!response) {
+            reject(new Error('扩展后台无响应，请刷新游戏页后重试'));
+            return;
+          }
+          if (!response.ok) {
+            reject(new Error(response.error || '网络请求失败'));
+            return;
+          }
+          var data = null;
+          try { data = response.text ? JSON.parse(response.text) : null; } catch (e) { data = null; }
+          resolve({ status: response.status, ok: response.status >= 200 && response.status < 300, data: data });
+        });
+      } catch (e) {
+        reject(e);
+      }
+    });
+  }
+
   function readUgSettings() {
     return new Promise(resolve => {
       try {
@@ -807,9 +840,9 @@
     setUgPanelMessage('正在提交服务端计算（' + themes.length + ' 个已开启位置：' + themes.map(t => UG_CAVE_ZH[t] || t).join('、') + '）…');
     try {
       const headers = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token };
-      const rulesRes = await fetch(new URL('rules', base).href, { headers, cache: 'no-store' });
+      const rulesRes = await ugServerFetch(new URL('rules', base).href, { headers: headers });
       if (!rulesRes.ok) throw new Error(rulesRes.status === 401 ? '服务端令牌无效，请在插件弹窗更新令牌。' : ('读取服务端规则失败：HTTP ' + rulesRes.status));
-      const rules = await rulesRes.json();
+      const rules = rulesRes.data || {};
       const body = {
         mode: 'underground',
         box: box,
@@ -818,8 +851,8 @@
         gameVersion: rules.gameVersion,
         build: rules.build
       };
-      let res = await fetch(new URL('plan', base).href, { method: 'POST', headers, body: JSON.stringify(body), cache: 'no-store' });
-      let data = await res.json().catch(() => ({}));
+      let res = await ugServerFetch(new URL('plan', base).href, { method: 'POST', headers: headers, body: JSON.stringify(body) });
+      let data = res.data || {};
       if (!res.ok) {
         const errText = { 401: '服务端令牌无效，请在插件弹窗更新令牌。', 409: '游戏 / 规则版本不一致，请更新服务端规则。', 503: '服务端繁忙，请稍后重试。' };
         throw new Error(errText[res.status] || data.message || ('服务端返回 ' + res.status));
@@ -829,8 +862,8 @@
         const deadline = Date.now() + 180000;
         while (!report && Date.now() < deadline) {
           await sleep(1000);
-          const poll = await fetch(new URL(data.pollUrl || ('jobs/' + data.jobId), base).href, { headers, cache: 'no-store' });
-          const job = await poll.json().catch(() => ({}));
+          const poll = await ugServerFetch(new URL(data.pollUrl || ('jobs/' + data.jobId), base).href, { headers: headers });
+          const job = poll.data || {};
           if (!poll.ok) throw new Error('查询任务失败：HTTP ' + poll.status);
           if (job.status === 'complete' || job.status === 'partial') report = job.report;
           else if (job.status === 'failed' || job.status === 'cancelled') {

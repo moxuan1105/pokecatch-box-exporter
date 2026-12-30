@@ -50,4 +50,22 @@
 
     try { port.postMessage({ type: 'ready' }); } catch (e) { /* ignore */ }
   });
+
+  // Content scripts live in the game page and are subject to its CSP/CORS.
+  // Proxy server API calls through the extension worker so host_permissions apply.
+  chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
+    if (!msg || msg.type !== 'pcie-server-fetch') return;
+    fetch(msg.url, {
+      method: msg.method || 'GET',
+      headers: msg.headers || {},
+      body: msg.body,
+      cache: 'no-store'
+    }).then(async function (res) {
+      var text = await res.text();
+      sendResponse({ ok: true, status: res.status, text: text });
+    }).catch(function (err) {
+      sendResponse({ ok: false, error: String((err && err.message) || err) });
+    });
+    return true;
+  });
 })();
