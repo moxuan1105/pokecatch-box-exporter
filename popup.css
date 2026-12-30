@@ -229,6 +229,10 @@ main {
   gap: 8px;
 }
 
+#close-loops {
+  margin-top: 8px;
+}
+
 .status {
   min-height: 20px;
   margin: 9px 0 0;
@@ -323,6 +327,105 @@ code {
 .setting-copy input[type="url"]:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+.local-solver {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.local-solver > summary {
+  color: var(--accent);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.local-solver[open] > summary {
+  margin-bottom: 8px;
+}
+
+.local-solver .hint {
+  margin: 0 0 8px;
+}
+
+.cave-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.cave-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.cave-grid select,
+#ug-quality {
+  width: 100%;
+  min-height: 34px;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.local-solver .btn-row {
+  margin-bottom: 4px;
+}
+
+.local-trips {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.local-trip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 12.5px;
+}
+
+.local-trip span {
+  overflow-wrap: anywhere;
+}
+
+.local-trip b {
+  color: var(--accent);
+}
+
+.local-trip button {
+  flex: none;
+  min-height: 28px;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.local-trip button:hover {
+  border-color: var(--accent);
 }
 
 .setting-hint.warn {

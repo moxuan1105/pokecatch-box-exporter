@@ -10,6 +10,15 @@
   var plusOneEnabled = false;
   var plusAllEnabled = true;
   var guideUrl = 'https://moxuan1105.github.io/pokecatch-online-guide/';
+  var CAVES = [
+    ['flooded', '淹没洞窟'], ['volcanic', '熔岩洞窟'], ['crystal', '结晶洞窟'],
+    ['dark', '幽暗洞窟'], ['ancient', '远古洞窟'], ['galleries', '普通坑道']
+  ];
+  var caveName = {};
+  CAVES.forEach(function (row) { caveName[row[0]] = row[1]; });
+  var solveJob = 0;
+  var solveTrips = [];
+  var localNameById = null;
 
   document.addEventListener('DOMContentLoaded', init);
 
@@ -36,6 +45,14 @@
       exportBox: $('export-box'),
       copyJson: $('copy-json'),
       backupSave: $('backup-save'),
+      closeLoops: $('close-loops'),
+      caveSelects: [$('ug-cave-0'), $('ug-cave-1'), $('ug-cave-2'), $('ug-cave-3')],
+      ugQuality: $('ug-quality'),
+      solveLocal: $('solve-local'),
+      localStatus: $('local-status'),
+      localResult: $('local-result'),
+      localTrips: $('local-trips'),
+      copyLocalAll: $('copy-local-all'),
       status: $('status'),
       bgRunToggle: $('bg-run-toggle'),
       bgRunHint: $('bg-run-hint'),
@@ -50,6 +67,11 @@
     els.exportBox.addEventListener('click', exportBox);
     els.copyJson.addEventListener('click', copyJson);
     els.backupSave.addEventListener('click', backupSave);
+    if (els.closeLoops) els.closeLoops.addEventListener('click', closeAllLoops);
+    if (els.solveLocal) els.solveLocal.addEventListener('click', startLocalSolve);
+    if (els.copyLocalAll) els.copyLocalAll.addEventListener('click', copyAllLocalTeams);
+    chrome.runtime.onMessage.addListener(onSolverMessage);
+    initLocalSolver();
     els.bgRunToggle.addEventListener('change', onBgRunChange);
     if (els.plusOneToggle) els.plusOneToggle.addEventListener('change', onPlusOneChange);
     if (els.plusAllToggle) els.plusAllToggle.addEventListener('change', onPlusAllChange);
@@ -349,12 +371,15 @@
     }
   }
 
-  function waitForTabComplete(tabId) {
+  function waitForTabComplete(tabId, expectedUrl) {
     return new Promise(function (resolve, reject) {
       var done = false;
       var timer = setTimeout(function () {
-        finish(new Error('攻略站加载超时'));
-      }, 15000);
+        finish(new Error(expectedUrl ? '地下通道页加载超时' : '攻略站加载超时'));
+      }, 20000);
+      function matches(url) {
+        return !expectedUrl || (typeof url === 'string' && url.indexOf(expectedUrl) === 0);
+      }
       function finish(err) {
         if (done) return;
         done = true;
@@ -364,12 +389,13 @@
         else resolve();
       }
       function onUpdated(id, info) {
-        if (id === tabId && info.status === 'complete') finish();
+        if (id !== tabId || info.status !== 'complete') return;
+        if (matches(info.url)) finish();
       }
       chrome.tabs.onUpdated.addListener(onUpdated);
       chrome.tabs.get(tabId, function (tab) {
         if (chrome.runtime.lastError) return;
-        if (tab && tab.status === 'complete') finish();
+        if (tab && tab.status === 'complete' && matches(tab.url)) finish();
       });
     });
   }
@@ -390,6 +416,31 @@
     } catch (e) { /* ignore */ }
     fields['underground/source'] = 'box';
     localStorage.setItem(settingsKey, JSON.stringify({ revision: importId, fields: fields }));
+  }
+
+  // Runs on the guide's Underground page after navigation completes. Clicks
+  // the "Generate teams" button as soon as the Box settings produce a target.
+  // If the Box lacks context (old export, missing bays/link), the button stays
+  // disabled and the script stops quietly so the player can fill it in.
+  function autoClickGenerate() {
+    if (window.__pcieAutoGenerate) return;
+    window.__pcieAutoGenerate = true;
+    var tries = 0;
+    var timer = setInterval(function () {
+      tries++;
+      var buttons = document.querySelectorAll('button.run');
+      for (var i = 0; i < buttons.length; i++) {
+        var button = buttons[i];
+        if (button.disabled) continue;
+        var label = (button.textContent || '').trim();
+        if (!/生成推荐|Generate teams|重新计算|Recalculate/.test(label)) continue;
+        clearInterval(timer);
+        button.click();
+        return;
+      }
+      if (tries >= 120) clearInterval(timer);
+    }, 200);
+    window.addEventListener('pagehide', function () { clearInterval(timer); }, { once: true });
   }
 
   async function planUnderground() {
@@ -416,12 +467,210 @@
         try { await chrome.tabs.remove(tab.id); } catch (ignored) { /* ignore */ }
         throw new Error('无法写入攻略站本机存储，请确认该地址可访问：' + describeError(e));
       }
-      await chrome.tabs.update(tab.id, { url: new URL('guide/underground', base).href });
-      setStatus('已写入 ' + PokeCatchBox.summarize(currentBox).total.toLocaleString('en-US') + ' 只，地下通道页打开后点「生成」即可。');
+      var undergroundUrl = new URL('guide/underground', base).href;
+      var loaded = waitForTabComplete(tab.id, undergroundUrl);
+      await chrome.tabs.update(tab.id, { url: undergroundUrl });
+      await loaded;
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: autoClickGenerate
+      });
+      setStatus('已写入 ' + PokeCatchBox.summarize(currentBox).total.toLocaleString('en-US') + ' 只并自动开始生成；若条件不全，请在地下通道页补选后点「生成推荐」。');
     } catch (e) {
       setStatus('打开地下配队失败：' + describeError(e), true);
     } finally {
       els.planUnderground.disabled = false;
+    }
+  }
+
+  function initLocalSolver() {
+    localNameById = {};
+    var names = (globalThis.PokeCatchTeamDex && globalThis.PokeCatchTeamDex.names) || {};
+    Object.keys(names).forEach(function (name) {
+      var id = Number(names[name]);
+      if (Number.isFinite(id) && !localNameById[id]) localNameById[id] = name;
+    });
+    var defaults = ['flooded', 'volcanic', 'crystal', 'dark'];
+    els.caveSelects.forEach(function (select, i) {
+      if (!select) return;
+      select.textContent = '';
+      CAVES.forEach(function (cave) {
+        var option = document.createElement('option');
+        option.value = cave[0];
+        option.textContent = cave[1];
+        select.appendChild(option);
+      });
+      select.value = defaults[i];
+    });
+  }
+
+  function setLocalStatus(text, isError) {
+    if (!els.localStatus) return;
+    els.localStatus.textContent = text || '';
+    els.localStatus.classList.toggle('error', !!isError);
+  }
+
+  function phaseText(progress) {
+    var phases = {
+      loading: '加载求解器', starting: '读取条件', profile: '分析库存',
+      shortlist: '初筛队伍', plan: '编排行程', edits: '复核招式',
+      screen: '筛选方案', verify: '复测样本', finalize: '汇总结果'
+    };
+    if (!progress) return '计算中';
+    var label = phases[progress.phase] || progress.phase || '计算中';
+    if (progress.done && progress.total) return label + ' ' + progress.done + '/' + progress.total;
+    return label;
+  }
+
+  async function ensureOffscreen() {
+    if (!chrome.offscreen) throw new Error('当前浏览器不支持后台计算');
+    if (await chrome.offscreen.hasDocument()) return;
+    try {
+      await chrome.offscreen.createDocument({
+        url: 'solver.html',
+        reasons: ['WORKERS'],
+        justification: 'Run the local Underground team solver in a Web Worker'
+      });
+    } catch (e) {
+      if (!(await chrome.offscreen.hasDocument())) throw e;
+    }
+  }
+
+  function tripMembers(trip) {
+    return (trip.order || []).map(function (key) {
+      var index = Number(String(key).split(':')[1]);
+      var mon = currentBox && currentBox.mons && currentBox.mons[index];
+      if (!mon) return null;
+      return { id: mon.id, name: localNameById[mon.id] || ('#' + mon.id), shiny: !!mon.shiny };
+    }).filter(Boolean);
+  }
+
+  function tripText(trip) {
+    var members = tripMembers(trip);
+    return '推荐队 · ' + (caveName[trip.theme] || trip.theme || '地下') + '\n' +
+      members.map(function (m) { return m.name + (m.shiny ? '★' : ''); }).join('、');
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (e) { /* fall through */ }
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async function copyLocalTeam(text) {
+    setLocalStatus(await copyText(text) ? '已复制队伍文本，可在游戏「导入队伍」粘贴。' : '复制失败，请手动选中文本复制。', false);
+  }
+
+  function copyAllLocalTeams() {
+    if (!solveTrips.length) return;
+    var text = solveTrips.map(tripText).join('\n\n');
+    copyLocalTeam(text);
+  }
+
+  function renderLocalTrips(report) {
+    solveTrips = (report.income && report.income.trips) || (report.easy && report.easy.trips) || [];
+    els.localResult.textContent = '';
+    els.localTrips.textContent = '';
+    if (!solveTrips.length) {
+      els.localResult.hidden = true;
+      setLocalStatus('求解完成，但当前库存没有排出行程。');
+      return;
+    }
+    solveTrips.forEach(function (trip, i) {
+      var row = document.createElement('div');
+      row.className = 'local-trip';
+      var info = document.createElement('span');
+      var names = tripMembers(trip).map(function (m) { return m.name + (m.shiny ? '★' : ''); }).join('、');
+      info.innerHTML = '';
+      var title = document.createElement('b');
+      title.textContent = '第 ' + (i + 1) + ' 趟 · ' + (caveName[trip.theme] || trip.theme || '地下');
+      info.appendChild(title);
+      info.appendChild(document.createTextNode(' · ' + names));
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = '复制';
+      button.addEventListener('click', function () { copyLocalTeam(tripText(trip)); });
+      row.appendChild(info);
+      row.appendChild(button);
+      els.localTrips.appendChild(row);
+    });
+    els.localResult.appendChild(els.localTrips);
+    els.localResult.appendChild(els.copyLocalAll);
+    els.localResult.hidden = false;
+    setLocalStatus('计算完成，共 ' + solveTrips.length + ' 趟。');
+  }
+
+  function onSolverMessage(msg) {
+    if (!msg || msg.id !== solveJob) return;
+    if (msg.type === 'pcie-solve-progress') {
+      setLocalStatus('计算中：' + phaseText(msg.progress));
+      return;
+    }
+    if (msg.type !== 'pcie-solve-result') return;
+    els.solveLocal.disabled = false;
+    var result = msg.result || {};
+    var reasons = {
+      INSUFFICIENT_STOCK: '可用成员不足，无法排满全天行程。',
+      NO_LEGAL_TEAM: '可用成员无法组成合法的三人队。',
+      MISSING_CONTEXT: 'Box 缺少地区连接或坑位信息，请更新书签重新导出。',
+      CANCELLED: '已取消计算。'
+    };
+    if (result.status === 'complete' || result.status === 'partial') {
+      renderLocalTrips(result);
+    } else {
+      solveTrips = [];
+      els.localResult.hidden = true;
+      setLocalStatus(reasons[result.reason] || ('计算失败：' + (result.reason || '未知错误')), true);
+    }
+  }
+
+  async function startLocalSolve() {
+    if (!currentBox) return;
+    var themes = els.caveSelects.map(function (select) { return select ? select.value : ''; });
+    if (themes.some(function (t) { return !t; }) || new Set(themes).size !== themes.length) {
+      setLocalStatus('请为四个坑位选择不同的洞窟。', true);
+      return;
+    }
+    solveJob++;
+    solveTrips = [];
+    els.localResult.hidden = true;
+    els.solveLocal.disabled = true;
+    setLocalStatus('正在启动本机求解器…');
+    try {
+      await ensureOffscreen();
+      chrome.runtime.sendMessage({
+        type: 'pcie-solve',
+        id: solveJob,
+        request: {
+          box: currentBox,
+          revision: Date.now(),
+          themes: themes,
+          quality: els.ugQuality ? els.ugQuality.value : 'quick'
+        }
+      }, function () {
+        if (chrome.runtime.lastError) {
+          els.solveLocal.disabled = false;
+          setLocalStatus('无法连接计算进程：' + chrome.runtime.lastError.message, true);
+        }
+      });
+    } catch (e) {
+      els.solveLocal.disabled = false;
+      setLocalStatus('启动失败：' + describeError(e), true);
     }
   }
 
@@ -455,6 +704,61 @@
       else setStatus('复制失败，请改用“导出 Box JSON”。', true);
     } catch (e) {
       setStatus('复制失败，请改用“导出 Box JSON”。', true);
+    }
+  }
+
+  async function runLoopsCloseInTab(tabId) {
+    async function run() {
+      var results = await chrome.scripting.executeScript({
+        target: { tabId: tabId },
+        func: async function () {
+          if (!globalThis.PokeCatchLoops || typeof globalThis.PokeCatchLoops.closeAllLoops !== 'function') {
+            return { ok: false, code: 'NOT_READY' };
+          }
+          return await globalThis.PokeCatchLoops.closeAllLoops();
+        }
+      });
+      if (!Array.isArray(results) || !results.length) return null;
+      var last = results[results.length - 1];
+      return last ? last.result : null;
+    }
+    var result = await run();
+    if (result && result.code === 'NOT_READY') {
+      // The page may have been opened before the extension was installed or updated.
+      try {
+        await chrome.scripting.executeScript({ target: { tabId: tabId }, files: ['loops.js'] });
+      } catch (e) { /* ignore */ }
+      result = await run();
+    }
+    return result;
+  }
+
+  async function closeAllLoops() {
+    if (!currentTab || typeof currentTab.id !== 'number') return;
+    clearStatus();
+    els.closeLoops.disabled = true;
+    var label = els.closeLoops.textContent;
+    els.closeLoops.textContent = '正在关闭所有循环…';
+    try {
+      var result = await runLoopsCloseInTab(currentTab.id);
+      if (!result || !result.ok) {
+        if (result && result.code === 'NOT_READY') {
+          setStatus('当前游戏页尚未加载关闭循环脚本，请刷新游戏页后重试。', true);
+        } else {
+          setStatus('关闭循环失败：' + describeError(result && (result.reason || result.message || result.code)), true);
+        }
+      } else if (!result.closed) {
+        setStatus('当前没有开启的循环。');
+      } else if (Array.isArray(result.failed) && result.failed.length) {
+        setStatus('已关闭 ' + result.closed + ' 个循环，部分地区未完成：' + result.failed.join('、'), true);
+      } else {
+        setStatus('已关闭全部循环（共 ' + result.closed + ' 个）。');
+      }
+    } catch (e) {
+      setStatus('关闭循环失败：' + describeError(e), true);
+    } finally {
+      els.closeLoops.disabled = false;
+      els.closeLoops.textContent = label;
     }
   }
 

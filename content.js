@@ -19,6 +19,7 @@
   let plusOne = false;
   let plusAll = true;
   let plusOneBusy = false;
+  let loopsBusy = false;
   let saveCacheRaw = null;
   let saveCache = null;
   let dexInfoCache = null;
@@ -451,6 +452,9 @@
       '.pcie-plus-all-btn.busy{opacity:.8;}' +
       '.pcie-plus-all-btn.done{opacity:.55;}' +
       '@media (max-width:560px){.pcie-plus-all-btn{padding-left:8px;padding-right:8px;font-size:12px;}}' +
+      '.pcie-close-loops-btn{white-space:nowrap;flex:none;}' +
+      '.pcie-close-loops-btn.busy{opacity:.7;}' +
+      '@media (max-width:560px){.pcie-close-loops-btn{padding-left:8px;padding-right:8px;font-size:12px;}}' +
       '#modal-root.pcie-quick1-hide{visibility:hidden!important;pointer-events:none!important;}';
     (document.head || document.documentElement).appendChild(style);
   }
@@ -764,6 +768,74 @@
     }
   }
 
+  function makeCloseLoopsButton() {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn small pcie-close-loops-btn';
+    btn.textContent = '关闭全部循环';
+    btn.title = '一键关闭所有地区已开启的章节循环';
+    btn.setAttribute('aria-label', '一键关闭所有循环');
+    ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'dblclick',
+      'touchstart', 'touchmove', 'touchend', 'contextmenu'].forEach(type => {
+      btn.addEventListener(type, event => event.stopPropagation());
+    });
+    btn.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      closeAllLoopsFromPage();
+    });
+    return btn;
+  }
+
+  function syncCloseLoopsButton() {
+    const head = document.querySelector('#screen-map.active .map-head');
+    if (!head) {
+      $all('.pcie-close-loops-btn').forEach(btn => btn.remove());
+      return;
+    }
+    let btn = head.querySelector('.pcie-close-loops-btn');
+    if (!btn) {
+      btn = makeCloseLoopsButton();
+      const sum = head.querySelector('.map-sum');
+      if (sum && sum.parentElement === head) head.insertBefore(btn, sum);
+      else head.appendChild(btn);
+    }
+    btn.disabled = loopsBusy;
+    btn.classList.toggle('busy', loopsBusy);
+    const label = loopsBusy ? '关闭中…' : '关闭全部循环';
+    if (btn.textContent !== label) btn.textContent = label;
+  }
+
+  async function closeAllLoopsFromPage() {
+    if (loopsBusy) return;
+    const api = globalThis.PokeCatchLoops;
+    if (!api || typeof api.closeAllLoops !== 'function') {
+      showToast('关闭循环脚本尚未加载，请刷新游戏页后重试');
+      return;
+    }
+    if (document.querySelector('#modal-root.open')) {
+      showToast('请先关闭当前弹窗，再关闭全部循环');
+      return;
+    }
+    loopsBusy = true;
+    syncCloseLoopsButton();
+    let res = null;
+    try {
+      res = await api.closeAllLoops();
+    } catch (e) {
+      res = { ok: false, reason: errText(e) };
+    }
+    loopsBusy = false;
+    syncCloseLoopsButton();
+    if (!res || !res.ok) {
+      showToast('关闭全部循环失败：' + ((res && res.reason) || '请重试'));
+    } else if (!res.closed) {
+      showToast('当前没有开启的循环');
+    } else {
+      showToast('已关闭全部循环（共 ' + res.closed + ' 个）');
+    }
+  }
+
   async function openMonDetailForPlus(opener) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try { opener.click(); } catch (e) { /* ignore */ }
@@ -1002,6 +1074,7 @@
     ensureTeamButton();
     ensureEventButton();
     syncPlusButtons();
+    syncCloseLoopsButton();
     if (IS_BOOM && (plusOne || plusAll) && teamScreenActive() && !pbSaveRefreshing &&
       (!pbSaveCache || Date.now() - pbSaveAt > 800)) {
       refreshPbSave(true).then(() => syncPlusButtons());
