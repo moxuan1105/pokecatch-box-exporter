@@ -49,16 +49,34 @@
       </div>
       <button id="close-loops" class="btn" type="button" hidden>一键关闭所有循环</button>
       <p id="status" class="status" role="status" aria-live="polite"></p>
-      <p class="hint">「按当前 Box 生成地下阵容」会把当前 Box 写入攻略站的本机存储、打开地下通道页并自动触发「生成推荐」（条件不全时需手动补选）。导出的 <code>pokecatch-box.json</code> 也可在攻略站「我的 Box」页面导入。存档不会上传到服务器。</p>
+      <p class="hint">「按当前 Box 生成地下阵容」会把当前 Box 写入攻略站的本机存储、打开地下通道页并自动触发「生成推荐」（条件不全时需手动补选）。导出的 <code>pokecatch-box.json</code> 也可在攻略站「我的 Box」页面导入。存档不会上传到攻略站。</p>
 
-      <details id="local-solver" class="local-solver">
-        <summary>本机直接计算地下阵容（不打开攻略站）</summary>
-        <p class="hint">选择首屏四个洞窟，用扩展内置求解器直接算出每趟三人队，可复制队伍文本回游戏导入。</p>
-        <div class="cave-grid">
+      <details id="local-solver" class="local-solver" open>
+        <summary>计算推荐阵容（服务端 / 本机）</summary>
+        <p class="hint">支持地下通道、神兽挑战 / 精英、宝可方块首领、糖果工厂与世界首领。服务端计算把当前 Box 通过 HTTPS 发送到下方配置的服务端求解，不占用本机算力；本机计算仅支持地下通道且完全离线。</p>
+        <div class="solver-grid">
+          <label>计算内容<select id="solve-mode" aria-label="计算内容">
+            <option value="underground">地下通道</option>
+            <option value="elite">神兽挑战 / 精英</option>
+            <option value="bloc">宝可方块首领</option>
+            <option value="candy">糖果工厂</option>
+            <option value="world">世界首领</option>
+          </select></label>
+          <label>计算方式<select id="solve-engine" aria-label="计算方式">
+            <option value="server">服务端计算</option>
+            <option value="local">本机计算（仅地下）</option>
+          </select></label>
+        </div>
+        <div id="ug-targets" class="cave-grid">
           <label>坑位 1<select id="ug-cave-0"></select></label>
           <label>坑位 2<select id="ug-cave-1"></select></label>
           <label>坑位 3<select id="ug-cave-2"></select></label>
           <label>坑位 4<select id="ug-cave-3"></select></label>
+        </div>
+        <div id="challenge-targets" class="challenge-targets" hidden>
+          <input id="challenge-search" type="search" spellcheck="false" placeholder="搜索神兽 / 挑战名称…" aria-label="搜索挑战目标">
+          <select id="challenge-target" aria-label="挑战目标"></select>
+          <select id="bloc-flavor" aria-label="宝可方块口味" hidden></select>
         </div>
         <div class="btn-row">
           <select id="ug-quality" aria-label="计算档位">
@@ -126,6 +144,28 @@
       </label>
     </section>
 
+    <section class="setting-card" aria-label="服务端计算地址与令牌">
+      <div class="setting-copy">
+        <strong>服务端计算地址与令牌</strong>
+        <p>「服务端计算」会把当前 Box 通过 HTTPS 发送到此接口求解并返回推荐队；令牌仅保存在本浏览器扩展设置中，不会写入游戏存档。</p>
+        <input id="server-url" type="url" spellcheck="false" placeholder="https://test.yaohaiqing.top/api/underground/">
+        <input id="server-token" type="password" spellcheck="false" placeholder="API 令牌" autocomplete="off">
+        <small id="server-hint" class="setting-hint" role="status" aria-live="polite"></small>
+      </div>
+    </section>
+
+    <section id="ug-server-btn-card" class="setting-card" aria-label="地下通道页面服务端计算按钮">
+      <div class="setting-copy">
+        <strong>显示地下通道「服务端计算」按钮</strong>
+        <p>开启后，游戏地下通道页面标题栏显示「服务端计算」按钮，按当前已开启的探险位置与洞窟请求服务端推荐队；未开启的位置自动跳过，结果可在页面内复制队伍文本。</p>
+        <small id="ug-server-btn-hint" class="setting-hint" role="status" aria-live="polite"></small>
+      </div>
+      <label class="switch" title="开启 / 关闭">
+        <input id="ug-server-btn-toggle" type="checkbox" role="switch" aria-label="显示地下通道服务端计算按钮">
+        <span class="switch-track" aria-hidden="true"></span>
+      </label>
+    </section>
+
     <section class="setting-card" aria-label="攻略站地址">
       <div class="setting-copy">
         <strong>攻略站地址</strong>
@@ -136,7 +176,7 @@
   </main>
 
   <footer class="footer">
-    Box 导出与备份只读取本机存档（PokeCatch 读 <code>gachamon-save-v1</code>，Poke'Boom 读 IndexedDB），不会上传；「按当前 Box 生成地下阵容」仅写入攻略站在本浏览器的存储，不上传到服务器。队伍导入与 +1 / 全部 +1 通过游戏界面完成，不会直接改写存档。导出的 Box 为 <code>pc-box-1</code> 格式，可在攻略站「我的 Box」导入。
+    Box 导出与备份只读取本机存档（PokeCatch 读 <code>gachamon-save-v1</code>，Poke'Boom 读 IndexedDB），不会上传；「按当前 Box 生成地下阵容」仅写入攻略站在本浏览器的存储。「服务端计算」会把当前 Box 发送到上方配置的服务端求解，服务端不落盘；「本机计算」完全离线。队伍导入与 +1 / 全部 +1 通过游戏界面完成，不会直接改写存档。导出的 Box 为 <code>pc-box-1</code> 格式，可在攻略站「我的 Box」导入。
   </footer>
 
   <script src="dex-data.js"></script>

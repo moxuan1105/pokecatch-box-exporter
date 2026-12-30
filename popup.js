@@ -10,10 +10,20 @@
   var plusOneEnabled = false;
   var plusAllEnabled = true;
   var closeLoopsEnabled = false;
+  var ugServerButtonEnabled = true;
   var guideUrl = 'https://moxuan1105.github.io/pokecatch-online-guide/';
+  var defaultServerUrl = 'https://test.yaohaiqing.top/api/underground/';
+  var serverUrl = defaultServerUrl;
+  var serverToken = '';
+  var solveMode = 'underground';
+  var solveEngine = 'server';
+  var serverCatalog = null;
+  var challengeItems = [];
+  var activeJobId = null;
   var CAVES = [
-    ['flooded', '淹没洞窟'], ['volcanic', '熔岩洞窟'], ['crystal', '结晶洞窟'],
-    ['dark', '幽暗洞窟'], ['ancient', '远古洞窟'], ['galleries', '普通坑道']
+    ['flooded', '水淹'], ['volcanic', '火山'], ['crystal', '水晶'], ['dark', '幽暗'],
+    ['ancient', '远古'], ['galleries', '坑道'], ['lush', '繁茂'], ['industrial', '工业'],
+    ['frozen', '冰封'], ['ossuary', '骸骨'], ['hideout', '巢穴'], ['meteor', '陨石']
   ];
   var caveName = {};
   CAVES.forEach(function (row) { caveName[row[0]] = row[1]; });
@@ -49,7 +59,19 @@
       closeLoops: $('close-loops'),
       closeLoopsToggle: $('close-loops-toggle'),
       closeLoopsHint: $('close-loops-hint'),
+      ugServerBtnToggle: $('ug-server-btn-toggle'),
+      ugServerBtnHint: $('ug-server-btn-hint'),
       caveSelects: [$('ug-cave-0'), $('ug-cave-1'), $('ug-cave-2'), $('ug-cave-3')],
+      solveMode: $('solve-mode'),
+      solveEngine: $('solve-engine'),
+      ugTargets: $('ug-targets'),
+      challengeTargets: $('challenge-targets'),
+      challengeSearch: $('challenge-search'),
+      challengeTarget: $('challenge-target'),
+      blocFlavor: $('bloc-flavor'),
+      serverUrl: $('server-url'),
+      serverToken: $('server-token'),
+      serverHint: $('server-hint'),
       ugQuality: $('ug-quality'),
       solveLocal: $('solve-local'),
       localStatus: $('local-status'),
@@ -72,10 +94,18 @@
     els.backupSave.addEventListener('click', backupSave);
     if (els.closeLoops) els.closeLoops.addEventListener('click', closeAllLoops);
     if (els.closeLoopsToggle) els.closeLoopsToggle.addEventListener('change', onCloseLoopsChange);
-    if (els.solveLocal) els.solveLocal.addEventListener('click', startLocalSolve);
+    if (els.ugServerBtnToggle) els.ugServerBtnToggle.addEventListener('change', onUgServerButtonChange);
+    if (els.solveLocal) els.solveLocal.addEventListener('click', startSolve);
     if (els.copyLocalAll) els.copyLocalAll.addEventListener('click', copyAllLocalTeams);
+    if (els.solveMode) els.solveMode.addEventListener('change', onSolveModeChange);
+    if (els.solveEngine) els.solveEngine.addEventListener('change', onSolveEngineChange);
+    if (els.serverUrl) els.serverUrl.addEventListener('change', onServerConfigChange);
+    if (els.serverToken) els.serverToken.addEventListener('change', onServerConfigChange);
+    if (els.challengeSearch) els.challengeSearch.addEventListener('input', renderChallengeOptions);
+    if (els.blocFlavor) els.blocFlavor.addEventListener('change', renderChallengeOptions);
     chrome.runtime.onMessage.addListener(onSolverMessage);
     initLocalSolver();
+    initServerConfig();
     els.bgRunToggle.addEventListener('change', onBgRunChange);
     if (els.plusOneToggle) els.plusOneToggle.addEventListener('change', onPlusOneChange);
     if (els.plusAllToggle) els.plusAllToggle.addEventListener('change', onPlusAllChange);
@@ -85,6 +115,22 @@
     initPlusOne();
     initPlusAll();
     initCloseLoops();
+    initUgServerButton();
+  }
+
+  async function initUgServerButton() {
+    try {
+      var saved = await chrome.storage.local.get(['ugServerButton']);
+      ugServerButtonEnabled = saved.ugServerButton !== false;
+    } catch (e) { /* ignore */ }
+    if (els.ugServerBtnToggle) els.ugServerBtnToggle.checked = ugServerButtonEnabled;
+    if (els.ugServerBtnHint) els.ugServerBtnHint.textContent = ugServerButtonEnabled ? '已开启：地下通道标题栏显示「服务端计算」按钮。' : '已关闭：地下通道不显示该按钮。';
+  }
+
+  async function onUgServerButtonChange() {
+    ugServerButtonEnabled = !!(els.ugServerBtnToggle && els.ugServerBtnToggle.checked);
+    try { await chrome.storage.local.set({ ugServerButton: ugServerButtonEnabled }); } catch (e) { /* ignore */ }
+    if (els.ugServerBtnHint) els.ugServerBtnHint.textContent = ugServerButtonEnabled ? '已开启：地下通道标题栏显示「服务端计算」按钮。' : '已关闭：地下通道不显示该按钮。';
   }
 
   function showOnly(name) {
@@ -499,6 +545,10 @@
     els.caveSelects.forEach(function (select, i) {
       if (!select) return;
       select.textContent = '';
+      var empty = document.createElement('option');
+      empty.value = '';
+      empty.textContent = '未开启（跳过）';
+      select.appendChild(empty);
       CAVES.forEach(function (cave) {
         var option = document.createElement('option');
         option.value = cave[0];
@@ -552,7 +602,7 @@
 
   function tripText(trip) {
     var members = tripMembers(trip);
-    return '推荐队 · ' + (caveName[trip.theme] || trip.theme || '地下') + '\n' +
+    return '推荐队 · ' + (trip.title || '地下') + '\n' +
       members.map(function (m) { return m.name + (m.shiny ? '★' : ''); }).join('、');
   }
 
@@ -587,25 +637,25 @@
     copyLocalTeam(text);
   }
 
-  function renderLocalTrips(report) {
-    solveTrips = (report.income && report.income.trips) || (report.easy && report.easy.trips) || [];
+  function renderSolveResults(trips, message) {
+    solveTrips = trips || [];
     els.localResult.textContent = '';
     els.localTrips.textContent = '';
     if (!solveTrips.length) {
       els.localResult.hidden = true;
-      setLocalStatus('求解完成，但当前库存没有排出行程。');
+      setLocalStatus(message || '求解完成，但当前库存没有排出可用队伍。');
       return;
     }
-    solveTrips.forEach(function (trip, i) {
+    solveTrips.forEach(function (trip) {
       var row = document.createElement('div');
       row.className = 'local-trip';
       var info = document.createElement('span');
       var names = tripMembers(trip).map(function (m) { return m.name + (m.shiny ? '★' : ''); }).join('、');
       info.innerHTML = '';
       var title = document.createElement('b');
-      title.textContent = '第 ' + (i + 1) + ' 趟 · ' + (caveName[trip.theme] || trip.theme || '地下');
+      title.textContent = trip.title;
       info.appendChild(title);
-      info.appendChild(document.createTextNode(' · ' + names));
+      info.appendChild(document.createTextNode(' · ' + (names || '无可映射的本机成员')));
       var button = document.createElement('button');
       button.type = 'button';
       button.textContent = '复制';
@@ -617,7 +667,18 @@
     els.localResult.appendChild(els.localTrips);
     els.localResult.appendChild(els.copyLocalAll);
     els.localResult.hidden = false;
-    setLocalStatus('计算完成，共 ' + solveTrips.length + ' 趟。');
+    setLocalStatus(message || ('计算完成，共 ' + solveTrips.length + ' 组推荐队。'));
+  }
+
+  function renderLocalTrips(report) {
+    var trips = (report.income && report.income.trips) || (report.easy && report.easy.trips) || [];
+    renderSolveResults(trips.map(function (trip, i) {
+      return {
+        order: trip.order,
+        title: '第 ' + (i + 1) + ' 趟 · ' + (caveName[trip.theme] || trip.theme || '地下')
+      };
+    }), null);
+    if (trips.length) setLocalStatus('本机计算完成，共 ' + trips.length + ' 趟。');
   }
 
   function onSolverMessage(msg) {
@@ -644,11 +705,323 @@
     }
   }
 
+  function normalizeServerBase(url) {
+    var text = String(url || '').trim();
+    if (!text) return '';
+    if (!/\/$/.test(text)) text += '/';
+    try {
+      var parsed = new URL(text);
+      if (parsed.protocol !== 'https:' && parsed.hostname !== 'localhost' && parsed.hostname !== '127.0.0.1') return '';
+      return text;
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function saveServerConfig() {
+    try {
+      chrome.storage.local.set({
+        serverUrl: serverUrl,
+        serverToken: serverToken,
+        solveMode: solveMode,
+        solveEngine: solveEngine
+      });
+    } catch (e) { /* ignore */ }
+  }
+
+  function serverHeaders() {
+    return { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + serverToken };
+  }
+
+  async function initServerConfig() {
+    try {
+      var saved = await chrome.storage.local.get(['serverUrl', 'serverToken', 'solveMode', 'solveEngine']);
+      if (saved.serverUrl) serverUrl = normalizeServerBase(saved.serverUrl) || defaultServerUrl;
+      if (typeof saved.serverToken === 'string') serverToken = saved.serverToken;
+      if (saved.solveMode) solveMode = saved.solveMode;
+      if (saved.solveEngine) solveEngine = saved.solveEngine;
+    } catch (e) { /* ignore */ }
+    if (els.serverUrl) els.serverUrl.value = serverUrl;
+    if (els.serverToken) els.serverToken.value = serverToken;
+    if (els.solveMode) els.solveMode.value = solveMode;
+    if (els.solveEngine) els.solveEngine.value = solveEngine;
+    onSolveModeChange();
+    await loadServerCatalog();
+  }
+
+  function onServerConfigChange() {
+    var nextUrl = normalizeServerBase(els.serverUrl ? els.serverUrl.value : serverUrl);
+    serverUrl = nextUrl || defaultServerUrl;
+    serverToken = els.serverToken ? els.serverToken.value.trim() : serverToken;
+    if (els.serverUrl) els.serverUrl.value = serverUrl;
+    if (els.serverToken) els.serverToken.value = serverToken;
+    saveServerConfig();
+    serverCatalog = null;
+    if (els.serverHint) els.serverHint.textContent = '';
+    loadServerCatalog();
+  }
+
+  function onSolveModeChange() {
+    solveMode = els.solveMode ? els.solveMode.value : 'underground';
+    var isUnderground = solveMode === 'underground';
+    if (els.ugTargets) els.ugTargets.hidden = !isUnderground;
+    if (els.challengeTargets) els.challengeTargets.hidden = isUnderground;
+    if (els.challengeSearch) els.challengeSearch.hidden = solveMode !== 'elite';
+    if (els.blocFlavor) els.blocFlavor.hidden = solveMode !== 'bloc';
+    var localOption = els.solveEngine ? els.solveEngine.querySelector('option[value="local"]') : null;
+    if (localOption) localOption.disabled = !isUnderground;
+    if (!isUnderground && els.solveEngine && els.solveEngine.value === 'local') {
+      els.solveEngine.value = 'server';
+    }
+    solveEngine = els.solveEngine ? els.solveEngine.value : 'server';
+    if (els.challengeSearch) els.challengeSearch.value = '';
+    renderChallengeOptions();
+    saveServerConfig();
+  }
+
+  function onSolveEngineChange() {
+    solveEngine = els.solveEngine ? els.solveEngine.value : 'server';
+    saveServerConfig();
+  }
+
+  function renderChallengeOptions() {
+    if (!els.challengeTarget || !serverCatalog) return;
+    var modeEntry = (serverCatalog.modes || []).find(function (m) { return m.id === solveMode; });
+    if (!modeEntry) return;
+    var query = (els.challengeSearch && els.challengeSearch.value || '').trim().toLowerCase();
+    var flavor = els.blocFlavor && els.blocFlavor.value ? els.blocFlavor.value : 'all';
+    challengeItems = modeEntry.targets.filter(function (item) {
+      var id = item.target && item.target.id;
+      return !query || String(item.label || '').toLowerCase().indexOf(query) !== -1 ||
+        String(item.group || '').toLowerCase().indexOf(query) !== -1 ||
+        (id != null && String(id).indexOf(query) !== -1);
+    }).map(function (item) {
+      var target = item.target;
+      if (solveMode === 'bloc' && typeof target === 'object') {
+        target = Object.assign({}, target, { flavor: flavor });
+      }
+      return { label: item.label, group: item.group, target: target };
+    });
+    els.challengeTarget.textContent = '';
+    var groups = new Map();
+    challengeItems.forEach(function (item, index) {
+      var key = item.group || '目标';
+      if (!groups.has(key)) {
+        var group = document.createElement('optgroup');
+        group.label = key;
+        groups.set(key, group);
+        els.challengeTarget.appendChild(group);
+      }
+      var option = document.createElement('option');
+      option.value = String(index);
+      option.textContent = item.label;
+      groups.get(key).appendChild(option);
+    });
+  }
+
+  async function loadServerCatalog() {
+    if (els.serverHint) els.serverHint.textContent = '';
+    var base = normalizeServerBase(serverUrl);
+    if (!base) {
+      if (els.serverHint) setServerHint('服务端地址无效，请填写 HTTPS 地址。', true);
+      return;
+    }
+    try {
+      var res = await fetch(new URL('catalog', base).href, { headers: serverHeaders(), cache: 'no-store' });
+      if (res.status === 401) {
+        setServerHint('令牌未填写或无效，请在上方填入服务端 API 令牌。', true);
+        return;
+      }
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      serverCatalog = await res.json();
+      if (els.blocFlavor && !els.blocFlavor.options.length && serverCatalog.flavors) {
+        serverCatalog.flavors.forEach(function (row) {
+          var option = document.createElement('option');
+          option.value = row.value;
+          option.textContent = row.label;
+          els.blocFlavor.appendChild(option);
+        });
+      }
+      renderChallengeOptions();
+      setServerHint('已连接服务端 · 规则 ' + (serverCatalog.gameVersion || '') + ' / ' + (serverCatalog.build || '') + ' · ' +
+        (serverCatalog.modes || []).length + ' 类计算', false);
+    } catch (e) {
+      serverCatalog = null;
+      setServerHint('服务端目录加载失败：' + describeError(e), true);
+    }
+  }
+
+  function setServerHint(text, isError) {
+    if (!els.serverHint) return;
+    els.serverHint.textContent = text || '';
+    els.serverHint.classList.toggle('warn', !!isError);
+  }
+
+  function serverReportTrips(report, label) {
+    var trips = [];
+    var push = function (title, order) {
+      if (Array.isArray(order) && order.length) trips.push({ title: title, order: order });
+    };
+    if (solveMode === 'underground') {
+      var list = (report.income && report.income.trips) || (report.easy && report.easy.trips) || [];
+      list.forEach(function (trip, i) {
+        push('第 ' + (i + 1) + ' 趟 · ' + (caveName[trip.theme] || trip.theme || '地下'), trip.order);
+      });
+    } else if (solveMode === 'elite') {
+      (report.plans || []).slice(0, 3).forEach(function (plan, i) {
+        push('推荐队 ' + (i + 1) + ' · ' + label, plan.order);
+      });
+    } else if (solveMode === 'bloc') {
+      push('宝可方块首领推荐队 · ' + label, (report.recommended && report.recommended.order) ||
+        (report.plans && report.plans[0] && report.plans[0].order));
+    } else if (solveMode === 'candy') {
+      push('糖果工厂推荐队 · ' + label, (report.recommendation && report.recommendation.order) ||
+        (report.finalists && report.finalists[0] && report.finalists[0].order));
+    } else if (solveMode === 'world') {
+      if (Array.isArray(report.teams)) {
+        report.teams.slice(0, 5).forEach(function (team, i) {
+          push('世界首领护盾队 ' + (i + 1), team && team.order);
+        });
+      } else {
+        push('世界首领捕获队', report.order);
+      }
+    }
+    return trips;
+  }
+
+  async function startServerSolve() {
+    var base = normalizeServerBase(serverUrl);
+    if (!base) {
+      setLocalStatus('服务端地址无效，请在「服务端计算地址与令牌」填写 HTTPS 地址。', true);
+      return;
+    }
+    if (!serverToken) {
+      setLocalStatus('请先填写服务端 API 令牌（见「服务端计算地址与令牌」）。', true);
+      return;
+    }
+    var activeThemes = [];
+    if (solveMode === 'underground') {
+      activeThemes = els.caveSelects.map(function (select) { return select ? select.value : ''; }).filter(Boolean);
+      if (!activeThemes.length || new Set(activeThemes).size !== activeThemes.length) {
+        setLocalStatus('请至少选择一个已开启的坑位，且洞窟不能重复。', true);
+        return;
+      }
+    }
+    if (solveMode !== 'underground' && (!serverCatalog || !challengeItems.length)) {
+      await loadServerCatalog();
+      if (!serverCatalog || !challengeItems.length) {
+        setLocalStatus('无法获取挑战目标，请检查服务端地址与令牌。', true);
+        return;
+      }
+    }
+    var chosen = challengeItems[Number(els.challengeTarget && els.challengeTarget.value || 0)] || null;
+    var body = {
+      mode: solveMode,
+      box: currentBox,
+      quality: (els.ugQuality && els.ugQuality.value) || 'quick'
+    };
+    if (serverCatalog) {
+      body.gameVersion = serverCatalog.gameVersion;
+      body.build = serverCatalog.build;
+    }
+    if (solveMode === 'underground') {
+      body.target = { themes: activeThemes, slots: activeThemes.length };
+    } else {
+      if (!chosen) {
+        setLocalStatus('请选择要计算的挑战目标。', true);
+        return;
+      }
+      body.target = chosen.target;
+    }
+    if (activeJobId) {
+      try {
+        await fetch(new URL('jobs/' + encodeURIComponent(activeJobId), base).href, {
+          method: 'DELETE', headers: serverHeaders()
+        });
+      } catch (e) { /* ignore */ }
+      activeJobId = null;
+    }
+    var token = ++solveJob;
+    solveTrips = [];
+    els.localResult.hidden = true;
+    els.solveLocal.disabled = true;
+    setLocalStatus(solveMode === 'underground' ? '正在提交服务端求解…' : '正在提交「' + chosen.label + '」服务端求解…');
+    try {
+      var res = await fetch(new URL('plan', base).href, {
+        method: 'POST', headers: serverHeaders(), body: JSON.stringify(body), cache: 'no-store'
+      });
+      var data = await res.json().catch(function () { return {}; });
+      if (!res.ok) {
+        var errMsg = {
+          401: '服务端令牌无效，请检查「服务端计算地址与令牌」。',
+          409: '游戏 / 规则版本不一致，请更新服务端规则后再试。',
+          503: '服务端繁忙，请稍后重试。'
+        };
+        throw new Error(errMsg[res.status] || (data.message || ('服务端返回 ' + res.status)));
+      }
+      var report = data.report || null;
+      if (!report && data.jobId) {
+        activeJobId = data.jobId;
+        setLocalStatus('服务端计算中…');
+        var deadline = Date.now() + 180000;
+        while (!report && Date.now() < deadline) {
+          if (token !== solveJob) return;
+          await new Promise(function (resolve) { setTimeout(resolve, 1000); });
+          var poll = await fetch(new URL(data.pollUrl || ('jobs/' + data.jobId), base).href, {
+            headers: serverHeaders(), cache: 'no-store'
+          });
+          var job = await poll.json().catch(function () { return {}; });
+          if (!poll.ok) throw new Error('查询任务失败：HTTP ' + poll.status);
+          if (job.progress) setLocalStateProgress(job.progress);
+          if (job.status === 'complete' || job.status === 'partial') report = job.report;
+          else if (job.status === 'failed' || job.status === 'cancelled') {
+            throw new Error(job.error === 'RULES_MISMATCH' ? '服务端规则版本不一致。' : ('服务端计算失败：' + (job.error || '未知错误')));
+          }
+        }
+        activeJobId = null;
+        if (!report) throw new Error('服务端计算超时，请稍后重试。');
+      }
+      if (token !== solveJob) return;
+      var label = solveMode === 'underground' ? '地下通道' : (chosen ? chosen.label : '推荐队');
+      var trips = serverReportTrips(report, label);
+      var note = report.status === 'partial' ? '部分行程/方案可用' : '服务端计算完成';
+      var hasBorrow = trips.some(function (trip) {
+        return (trip.order || []).some(function (key) { return /^(?:loan|guest):/.test(String(key)); });
+      });
+      renderSolveResults(trips, note + '，共 ' + trips.length + ' 组推荐队' +
+        (hasBorrow ? '（含借入 / 客座成员时需自行补齐）' : '') + '。');
+    } catch (e) {
+      if (token === solveJob) {
+        solveTrips = [];
+        els.localTrips.textContent = '';
+        els.localResult.hidden = true;
+        setLocalStatus('服务端计算失败：' + describeError(e), true);
+      }
+    } finally {
+      if (token === solveJob) els.solveLocal.disabled = false;
+    }
+  }
+
+  function setLocalStateProgress(progress) {
+    setLocalStatus('服务端计算中：' + phaseText(progress));
+  }
+
+  function startSolve() {
+    if (!currentBox) return;
+    if (solveEngine === 'server') startServerSolve();
+    else startLocalSolve();
+  }
+
   async function startLocalSolve() {
     if (!currentBox) return;
     var themes = els.caveSelects.map(function (select) { return select ? select.value : ''; });
     if (themes.some(function (t) { return !t; }) || new Set(themes).size !== themes.length) {
       setLocalStatus('请为四个坑位选择不同的洞窟。', true);
+      return;
+    }
+    var legacyThemes = ['flooded', 'volcanic', 'crystal', 'dark', 'ancient', 'galleries'];
+    if (themes.some(function (t) { return legacyThemes.indexOf(t) === -1; })) {
+      setLocalStatus('本机求解器仅支持旧版 6 个洞窟，新主题（繁茂 / 工业 / 冰封 / 骸骨 / 巢穴 / 陨石）请改用服务端计算。', true);
       return;
     }
     solveJob++;
@@ -665,7 +1038,7 @@
           box: currentBox,
           revision: Date.now(),
           themes: themes,
-          quality: els.ugQuality ? els.ugQuality.value : 'quick'
+          quality: (els.ugQuality && els.ugQuality.value) || 'quick'
         }
       }, function () {
         if (chrome.runtime.lastError) {

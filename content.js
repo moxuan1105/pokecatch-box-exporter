@@ -456,6 +456,24 @@
       '.pcie-close-loops-btn{white-space:nowrap;flex:none;}' +
       '.pcie-close-loops-btn.busy{opacity:.7;}' +
       '@media (max-width:560px){.pcie-close-loops-btn{padding-left:8px;padding-right:8px;font-size:12px;}}' +
+      '.pcie-ug-solve-btn{white-space:nowrap;flex:none;}' +
+      '.pcie-ug-solve-btn.busy{opacity:.7;}' +
+      '.pcie-ug-panel{position:fixed;right:14px;top:74px;z-index:2147483640;width:min(380px,calc(100vw - 28px));max-height:72vh;overflow:auto;' +
+      'background:#121d2e;color:#eaf3ff;border:1px solid #355272;border-radius:12px;box-shadow:0 12px 34px rgba(0,0,0,.55);padding:12px 13px;' +
+      'font:13px/1.55 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;}' +
+      '.pcie-ug-panel h3{margin:0 0 8px;font-size:14px;display:flex;align-items:center;justify-content:space-between;gap:8px;}' +
+      '.pcie-ug-panel h3 button{background:none;border:0;color:#9ec0dd;font-size:16px;cursor:pointer;line-height:1;}' +
+      '.pcie-ug-panel .pcie-ug-msg{margin:0;color:#b8d4ec;}' +
+      '.pcie-ug-panel .pcie-ug-msg.err{color:#ff9b93;}' +
+      '.pcie-ug-panel .pcie-ug-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;margin:6px 0;' +
+      'background:#1b2b42;border:1px solid #2e4766;border-radius:8px;}' +
+      '.pcie-ug-panel .pcie-ug-row span{overflow-wrap:anywhere;}' +
+      '.pcie-ug-panel .pcie-ug-row b{color:#ffd875;}' +
+      '.pcie-ug-panel button.pcie-ug-copy{flex:none;min-height:26px;padding:2px 9px;border:1px solid #3b5b80;border-radius:6px;' +
+      'background:#243a56;color:#eaf3ff;font:inherit;font-size:12px;cursor:pointer;}' +
+      '.pcie-ug-panel button.pcie-ug-copy:hover{border-color:#ffd875;color:#fff;}' +
+      '.pcie-ug-panel .pcie-ug-all{width:100%;margin-top:8px;min-height:32px;border:1px solid #ffd875;border-radius:8px;' +
+      'background:#ffd875;color:#1a2c42;font:inherit;font-weight:700;cursor:pointer;}' +
       '#modal-root.pcie-quick1-hide{visibility:hidden!important;pointer-events:none!important;}';
     (document.head || document.documentElement).appendChild(style);
   }
@@ -565,6 +583,323 @@
     if (opt && opt.parentElement === sum) sum.insertBefore(btn, opt);
     else if (closeBtn && closeBtn.parentElement === sum) sum.insertBefore(btn, closeBtn);
     else sum.appendChild(btn);
+  }
+
+  var ugBtnEnabled = true;
+  var ugBusy = false;
+  var ugPanelEl = null;
+  var UG_THEMES = [
+    'flooded', 'volcanic', 'crystal', 'dark', 'ancient', 'galleries',
+    'lush', 'industrial', 'frozen', 'ossuary', 'hideout', 'meteor'
+  ];
+  var UG_THEME_RE = new RegExp('\\bt-(' + UG_THEMES.join('|') + ')\\b');
+  var UG_CAVE_ZH = {
+    flooded: '水淹', volcanic: '火山', crystal: '水晶', dark: '幽暗', ancient: '远古', galleries: '坑道',
+    lush: '繁茂', industrial: '工业', frozen: '冰封', ossuary: '骸骨', hideout: '巢穴', meteor: '陨石'
+  };
+  var UG_PILL_ZH = {
+    '水淹': 'flooded', '淹没洞窟': 'flooded', '淹没': 'flooded', '水淹洞窟': 'flooded',
+    '火山': 'volcanic', '熔岩洞窟': 'volcanic', '熔岩': 'volcanic', '火山洞窟': 'volcanic',
+    '水晶': 'crystal', '结晶洞窟': 'crystal', '结晶': 'crystal', '水晶洞窟': 'crystal',
+    '幽暗': 'dark', '幽暗洞窟': 'dark',
+    '远古': 'ancient', '远古洞窟': 'ancient',
+    '坑道': 'galleries', '普通坑道': 'galleries',
+    '繁茂': 'lush', '繁茂洞窟': 'lush',
+    '工业': 'industrial', '工业洞窟': 'industrial',
+    '冰封': 'frozen', '冰封洞窟': 'frozen',
+    '骸骨': 'ossuary', '骸骨洞窟': 'ossuary',
+    '巢穴': 'hideout', '巢穴洞窟': 'hideout',
+    '陨石': 'meteor', '陨石洞窟': 'meteor'
+  };
+
+  function readUgSettings() {
+    return new Promise(resolve => {
+      try {
+        chrome.storage.local.get({ ugServerButton: true, serverUrl: '', serverToken: '', ugQuality: 'quick' }, data => resolve(data || {}));
+      } catch (e) { resolve({}); }
+    });
+  }
+
+  function ugNormalizeBase(raw) {
+    let text = String(raw || '').trim();
+    if (!text) return '';
+    if (!/\/$/.test(text)) text += '/';
+    try {
+      const url = new URL(text);
+      if (url.protocol !== 'https:' && url.hostname !== 'localhost' && url.hostname !== '127.0.0.1') return '';
+      return text;
+    } catch (e) { return ''; }
+  }
+
+  function readUgOpenBays() {
+    const root = document.querySelector('#ug-root');
+    const bays = root ? Array.from(root.querySelectorAll('[data-ug-bays] .ug-bay[data-bay]')) : [];
+    bays.sort((a, b) => Number(a.dataset.bay) - Number(b.dataset.bay));
+    return bays.map(bay => {
+      const scene = bay.querySelector('.ug-scene');
+      const match = scene && UG_THEME_RE.exec(scene.className || '');
+      let theme = match ? match[1] : '';
+      if (!theme) {
+        const pill = bay.querySelector('.ug-tpill');
+        const label = pill && pill.textContent.trim();
+        if (label && UG_PILL_ZH[label]) theme = UG_PILL_ZH[label];
+      }
+      const sel = bay.querySelector('select[data-ug-from]');
+      const from = sel ? Number(sel.value) : 0;
+      return { bay: Number(bay.dataset.bay), theme, from: Number.isInteger(from) && from > 0 ? from : 0 };
+    });
+  }
+
+  function readUgBox() {
+    const cached = readSaveCached();
+    const save = cached && cached.save;
+    if (!save) return null;
+    try {
+      const picked = PokeCatchBox.trimToKnown(PokeCatchBox.pickBox(save), PokeCatchBox.knownIds());
+      picked.box.game = 'pokecatch';
+      return picked.box;
+    } catch (e) { return null; }
+  }
+
+  function ugNameMap() {
+    const names = (globalThis.PokeCatchTeamDex && globalThis.PokeCatchTeamDex.names) || {};
+    const byId = {};
+    Object.keys(names).forEach(name => {
+      const value = names[name];
+      (Array.isArray(value) ? value : [value]).forEach(id => {
+        if (Number.isFinite(Number(id)) && !byId[id]) byId[id] = name;
+      });
+    });
+    return byId;
+  }
+
+  function ensureUgPanel() {
+    if (ugPanelEl && ugPanelEl.isConnected) return ugPanelEl;
+    ugPanelEl = document.createElement('div');
+    ugPanelEl.id = 'pcie-ug-server-panel';
+    ugPanelEl.className = 'pcie-ug-panel';
+    document.body.appendChild(ugPanelEl);
+    return ugPanelEl;
+  }
+
+  function hideUgPanel() {
+    if (ugPanelEl) ugPanelEl.remove();
+    ugPanelEl = null;
+  }
+
+  function setUgPanelMessage(text, isError) {
+    const panel = ensureUgPanel();
+    panel.innerHTML = '';
+    const head = document.createElement('h3');
+    head.textContent = '地下通道 · 服务端计算';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = '×';
+    close.title = '关闭';
+    close.addEventListener('click', hideUgPanel);
+    head.appendChild(close);
+    panel.appendChild(head);
+    const p = document.createElement('p');
+    p.className = 'pcie-ug-msg' + (isError ? ' err' : '');
+    p.textContent = text;
+    panel.appendChild(p);
+  }
+
+  async function ugCopyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* fall through */ }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch (e) { return false; }
+  }
+
+  function showUgResults(report, box) {
+    const trips = (report.income && report.income.trips) || (report.easy && report.easy.trips) || [];
+    const names = ugNameMap();
+    const byId = {};
+    (box.mons || []).forEach(m => { if (!byId[m.id]) byId[m.id] = m; });
+    const lines = [];
+    const panel = ensureUgPanel();
+    panel.innerHTML = '';
+    const head = document.createElement('h3');
+    head.textContent = '地下通道 · 服务端推荐（' + trips.length + ' 趟）';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = '×';
+    close.title = '关闭';
+    close.addEventListener('click', hideUgPanel);
+    head.appendChild(close);
+    panel.appendChild(head);
+    if (!trips.length) {
+      setUgPanelMessage('求解完成，但当前库存没有排出行程。');
+      return;
+    }
+    trips.forEach((trip, i) => {
+      const members = (trip.order || []).map(key => {
+        const index = Number(String(key).split(':')[1]);
+        const mon = box.mons && box.mons[index];
+        if (!mon) return '';
+        const name = names[mon.id] || (byId[mon.id] && byId[mon.id].name) || ('#' + mon.id);
+        return name + (mon.shiny ? '★' : '');
+      }).filter(Boolean);
+      const title = '第 ' + (i + 1) + ' 趟 · ' + (UG_CAVE_ZH[trip.theme] || trip.theme || '地下');
+      const text = '推荐队 · ' + title + '\n' + members.join('、');
+      lines.push(text);
+      const row = document.createElement('div');
+      row.className = 'pcie-ug-row';
+      const info = document.createElement('span');
+      const b = document.createElement('b');
+      b.textContent = title;
+      info.appendChild(b);
+      info.appendChild(document.createTextNode(' · ' + (members.join('、') || '无可映射成员')));
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pcie-ug-copy';
+      btn.textContent = '复制';
+      btn.addEventListener('click', async () => {
+        btn.textContent = (await ugCopyText(text)) ? '已复制' : '复制失败';
+        setTimeout(() => { btn.textContent = '复制'; }, 1500);
+      });
+      row.appendChild(info);
+      row.appendChild(btn);
+      panel.appendChild(row);
+    });
+    const all = document.createElement('button');
+    all.type = 'button';
+    all.className = 'pcie-ug-all';
+    all.textContent = '复制全部队伍文本';
+    all.addEventListener('click', async () => {
+      all.textContent = (await ugCopyText(lines.join('\n\n'))) ? '已复制全部，可在游戏「导入队伍」粘贴' : '复制失败';
+      setTimeout(() => { all.textContent = '复制全部队伍文本'; }, 1800);
+    });
+    panel.appendChild(all);
+  }
+
+  async function runUgServerSolve() {
+    const settings = await readUgSettings();
+    const base = ugNormalizeBase(settings.serverUrl);
+    const token = String(settings.serverToken || '').trim();
+    if (!base || !token) {
+      setUgPanelMessage('请先在插件弹窗中填写服务端地址与 API 令牌。', true);
+      return;
+    }
+    const bays = readUgOpenBays();
+    const themes = bays.map(row => row.theme).filter(Boolean);
+    const starts = Array.from(new Set(bays.map(row => row.from).filter(n => n > 0)));
+    if (!themes.length || new Set(themes).size !== themes.length) {
+      setUgPanelMessage('无法读取当前已开启探险位置的洞窟，请刷新游戏页后重试。', true);
+      return;
+    }
+    const box = readUgBox();
+    if (!box) {
+      setUgPanelMessage('未找到本机存档，请先进入游戏并进入可游玩状态。', true);
+      return;
+    }
+    ugBusy = true;
+    syncUgButton();
+    setUgPanelMessage('正在提交服务端计算（' + themes.length + ' 个已开启位置：' + themes.map(t => UG_CAVE_ZH[t] || t).join('、') + '）…');
+    try {
+      const headers = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token };
+      const rulesRes = await fetch(new URL('rules', base).href, { headers, cache: 'no-store' });
+      if (!rulesRes.ok) throw new Error(rulesRes.status === 401 ? '服务端令牌无效，请在插件弹窗更新令牌。' : ('读取服务端规则失败：HTTP ' + rulesRes.status));
+      const rules = await rulesRes.json();
+      const body = {
+        mode: 'underground',
+        box: box,
+        target: { themes: themes, slots: themes.length, ...(starts.length ? { starts: starts } : {}) },
+        quality: settings.ugQuality || 'quick',
+        gameVersion: rules.gameVersion,
+        build: rules.build
+      };
+      let res = await fetch(new URL('plan', base).href, { method: 'POST', headers, body: JSON.stringify(body), cache: 'no-store' });
+      let data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const errText = { 401: '服务端令牌无效，请在插件弹窗更新令牌。', 409: '游戏 / 规则版本不一致，请更新服务端规则。', 503: '服务端繁忙，请稍后重试。' };
+        throw new Error(errText[res.status] || data.message || ('服务端返回 ' + res.status));
+      }
+      let report = data.report || null;
+      if (!report && data.jobId) {
+        const deadline = Date.now() + 180000;
+        while (!report && Date.now() < deadline) {
+          await sleep(1000);
+          const poll = await fetch(new URL(data.pollUrl || ('jobs/' + data.jobId), base).href, { headers, cache: 'no-store' });
+          const job = await poll.json().catch(() => ({}));
+          if (!poll.ok) throw new Error('查询任务失败：HTTP ' + poll.status);
+          if (job.status === 'complete' || job.status === 'partial') report = job.report;
+          else if (job.status === 'failed' || job.status === 'cancelled') {
+            throw new Error(job.error === 'RULES_MISMATCH' ? '服务端规则版本不一致。' : ('服务端计算失败：' + (job.error || '未知错误')));
+          }
+        }
+        if (!report) throw new Error('服务端计算超时，请稍后重试。');
+      }
+      showUgResults(report, box);
+    } catch (e) {
+      setUgPanelMessage('服务端计算失败：' + String((e && e.message) || e), true);
+    } finally {
+      ugBusy = false;
+      syncUgButton();
+    }
+  }
+
+  function syncUgButton() {
+    const btn = document.getElementById('pcie-ug-server-btn');
+    if (btn) {
+      btn.textContent = ugBusy ? '计算中…' : '服务端计算';
+      btn.classList.toggle('busy', ugBusy);
+      btn.disabled = ugBusy;
+    }
+  }
+
+  function ensureUgServerButton() {
+    const root = document.querySelector('#ug-root');
+    const head = root && root.querySelector('.map-head');
+    const existing = head && head.querySelector('#pcie-ug-server-btn');
+    if (!ugBtnEnabled) {
+      if (existing) existing.remove();
+      hideUgPanel();
+      return;
+    }
+    if (!head || existing) {
+      syncUgButton();
+      return;
+    }
+    const btn = document.createElement('button');
+    btn.id = 'pcie-ug-server-btn';
+    btn.type = 'button';
+    btn.className = 'btn small gold pcie-ug-solve-btn pcie-import-btn';
+    btn.textContent = ugBusy ? '计算中…' : '服务端计算';
+    btn.title = '按当前已开启的探险位置与洞窟，请求服务端计算推荐队伍';
+    btn.addEventListener('pointerdown', event => event.stopPropagation());
+    btn.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!ugBusy) runUgServerSolve();
+    });
+    const sum = head.querySelector('.map-sum');
+    if (sum && sum.parentElement === head) head.insertBefore(btn, sum);
+    else head.appendChild(btn);
+  }
+
+  function initUgButtonSetting() {
+    try {
+      chrome.storage.local.get({ ugServerButton: true }, items => {
+        ugBtnEnabled = !(items && items.ugServerButton === false);
+        ensureUgServerButton();
+      });
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area === 'local' && changes && changes.ugServerButton) {
+          ugBtnEnabled = changes.ugServerButton.newValue !== false;
+          ensureUgServerButton();
+        }
+      });
+    } catch (e) { /* ignore */ }
   }
 
   function readSaveCached() {
@@ -1074,6 +1409,7 @@
   function syncUi() {
     ensureTeamButton();
     ensureEventButton();
+    ensureUgServerButton();
     syncPlusButtons();
     syncCloseLoopsButton();
     if (IS_BOOM && (plusOne || plusAll) && teamScreenActive() && !pbSaveRefreshing &&
@@ -1901,6 +2237,7 @@
     ensurePageStyle();
     syncUi();
     initPlusOneSetting();
+    initUgButtonSetting();
     setInterval(syncUi, 250);
   }
 

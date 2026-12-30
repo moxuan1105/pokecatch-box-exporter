@@ -312,7 +312,8 @@ code {
   display: none;
 }
 
-.setting-copy input[type="url"] {
+.setting-copy input[type="url"],
+.setting-copy input[type="password"] {
   display: block;
   width: 100%;
   margin-top: 8px;
@@ -324,7 +325,8 @@ code {
   font: 12px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 
-.setting-copy input[type="url"]:focus-visible {
+.setting-copy input[type="url"]:focus-visible,
+.setting-copy input[type="password"]:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -351,14 +353,16 @@ code {
   margin: 0 0 8px;
 }
 
-.cave-grid {
+.cave-grid,
+.solver-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
   margin-bottom: 8px;
 }
 
-.cave-grid label {
+.cave-grid label,
+.solver-grid label {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -366,7 +370,17 @@ code {
   color: var(--muted);
 }
 
+.challenge-targets {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.challenge-targets input,
+.challenge-targets select,
 .cave-grid select,
+.solver-grid select,
 #ug-quality {
   width: 100%;
   min-height: 34px;
