@@ -65,4 +65,4 @@
 
 - 新增 `recommend-entry.js` → `recommend-worker.js`：打包攻略站 `createRecommendationSolver`（elite / bloc / candy / world），由 `solver-host.js` 按 `request.mode` 路由（非 underground 走 recommend Worker），复用同一套嵌套 `compute-worker.js` 并行槽与线程数设置。
 - 神兽挑战页按钮改为「本机计算」：直接从页面识别 `{id, tier, encounter}` 构建目标（普通捕获先按洞窟目标尝试，`INVALID_TARGET` 时自动换游走目标重算一次），请求携带 `simulation` 上下文与游戏昼夜（20:00–08:00 为夜）；结果浮层支持复制与自动安排上阵。
-- 弹窗隐藏「计算方式」与服务端配置卡片；弹窗「计算内容」本机计算支持地下通道与宝可方块首领 / 糖果工厂 / 世界首领（神兽精英在游戏页计算，弹窗选项停用）。挑战目标清单由 `recommend-worker.js` 内置数据直接生成（`pcie-catalog` 消息），方块口味 = 辣/酸/涩/苦/甜（atk/def/spa/spd/spe），糖果工厂按巴黎今日日期与所选属性模拟，世界首领提供护盾（3 队分配）与捕获两个目标；服务端计算入口全部下线（相关代码保留，便于日后恢复）。
+- 弹窗隐藏「计算方式」与服务端配置卡片；弹窗「计算内容」本机计算支持地下通道与宝可方块首领 / 糖果工厂 / 世界首领（神兽精英在游戏页计算，弹窗选项停用）。挑战目标清单由 `recommend-worker.js` 内置数据直接生成（`pcie-catalog` 消息，弹窗加载前先确保 offscreen 进程存在，加载中 / 失败在下拉框内提示并可重试），方块口味 = 辣/酸/涩/苦/甜（atk/def/spa/spd/spe），糖果工厂按巴黎今日日期与所选属性模拟，世界首领提供护盾（3 队分配）与捕获两个目标；服务端计算入口全部下线（相关代码保留，便于日后恢复）。

@@ -25,6 +25,7 @@
   var solveLabel = '';
   var catalogJob = 0;
   var catalogSerial = 0;
+  var catalogState = 'loading';
   var currentUnderground = null;
   var currentGuideBox = null;
   var serverCatalog = null;
@@ -879,12 +880,14 @@
     if (msg && msg.type === 'pcie-catalog-result') {
       if (msg.id !== catalogJob) return;
       catalogJob = 0;
-      if (msg.error || !msg.catalog) {
+      if (msg.error || !msg.catalog || msg.catalog.error) {
         serverCatalog = null;
+        catalogState = 'failed';
         renderChallengeOptions();
         return;
       }
       serverCatalog = msg.catalog;
+      catalogState = 'ready';
       challengeItems = [];
       if (els.blocFlavor && !els.blocFlavor.options.length && serverCatalog.flavors) {
         serverCatalog.flavors.forEach(function (row) {
@@ -980,11 +983,22 @@
 
   // Ask the local recommendation worker for the challenge catalog (bloc /
   // candy / world); the reply arrives as a pcie-catalog-result broadcast.
+  // The offscreen document must exist first, or no one receives the request.
   function loadLocalCatalog() {
+    catalogState = 'loading';
     catalogJob = ++catalogSerial;
-    try {
-      chrome.runtime.sendMessage({ type: 'pcie-catalog', id: catalogJob }, function () { void chrome.runtime.lastError; });
-    } catch (e) { catalogJob = 0; }
+    var jobId = catalogJob;
+    renderChallengeOptions();
+    ensureOffscreen().then(function () {
+      if (jobId !== catalogJob) return;
+      chrome.runtime.sendMessage({ type: 'pcie-catalog', id: jobId }, function () { void chrome.runtime.lastError; });
+    }).catch(function (e) {
+      if (jobId !== catalogJob) return;
+      catalogJob = 0;
+      catalogState = 'failed';
+      renderChallengeOptions();
+      setLocalStatus('本机计算进程启动失败，无法加载挑战目标：' + describeError(e), true);
+    });
   }
 
   function onServerConfigChange() {
@@ -1095,6 +1109,7 @@
     if (els.challengeTargets) els.challengeTargets.hidden = isUnderground;
     if (els.challengeSearch) els.challengeSearch.hidden = true;
     if (els.blocFlavor) els.blocFlavor.hidden = solveMode !== 'bloc';
+    if (!isUnderground && catalogState !== 'ready') loadLocalCatalog();
     if (isUnderground && els.caveSelects && els.caveSelects.length) initLocalSolver();
     solveEngine = 'local';
     if (els.solveEngine) els.solveEngine.value = 'local';
@@ -1135,7 +1150,19 @@
   }
 
   function renderChallengeOptions() {
-    if (!els.challengeTarget || !serverCatalog) return;
+    if (!els.challengeTarget) return;
+    if (!serverCatalog) {
+      els.challengeTarget.textContent = '';
+      challengeItems = [];
+      var placeholder = document.createElement('option');
+      placeholder.value = '';
+      placeholder.disabled = true;
+      placeholder.textContent = catalogState === 'failed'
+        ? '目标清单加载失败，请重新打开弹窗重试'
+        : '目标清单加载中…';
+      els.challengeTarget.appendChild(placeholder);
+      return;
+    }
     var modeEntry = (serverCatalog.modes || []).find(function (m) { return m.id === solveMode; });
     if (!modeEntry) return;
     var query = (els.challengeSearch && els.challengeSearch.value || '').trim().toLowerCase();
@@ -1370,6 +1397,7 @@
     if (!currentBox) return;
     var chosen = challengeItems[Number(els.challengeTarget && els.challengeTarget.value)];
     if (!chosen) {
+      if (catalogState !== 'ready') loadLocalCatalog();
       setLocalStatus('请先选择计算目标。', true);
       return;
     }
