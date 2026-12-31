@@ -1903,10 +1903,17 @@
 
   function candyTypeDetect() {
     const typeRe = /\bt-(normal|fire|water|grass|electric|ice|fighting|poison|ground|flying|psychic|bug|rock|ghost|dragon|dark|steel|fairy)\b/;
+    const zhToType = {};
+    CHALLENGE_TYPES.forEach(type => { zhToType[CHALLENGE_TYPE_ZH[type]] = type; });
     const pick = document.querySelector('#evt-pick.open');
     const scopes = $all('[id*="candy" i], [class*="candy" i]').filter(visibleEl);
     if (pick) scopes.unshift(pick);
     for (const scope of scopes) {
+      // The game renders the day type as a colored pill carrying data-type
+      // (e.g. <span class="type sm" data-type="fighting">格斗</span>).
+      const pill = scope.querySelector('.type[data-type], span[data-type]');
+      const dt = pill && pill.getAttribute('data-type');
+      if (dt && CHALLENGE_TYPES.indexOf(dt) !== -1) return dt;
       const cm = typeRe.exec(scope.className || '');
       if (cm) return cm[1];
       const inner = scope.querySelector('[class*="t-"]');
@@ -1922,6 +1929,9 @@
       const text = scope.textContent || '';
       const zh = CHALLENGE_TYPES.find(type => text.indexOf(CHALLENGE_TYPE_ZH[type] + '属性') !== -1);
       if (zh) return zh;
+      // "今日属性 格斗" wording: the type name follows the 属性 marker.
+      const am = /属性[\s:：]*([^\s，。、]+)/.exec(text);
+      if (am && zhToType[am[1]]) return zhToType[am[1]];
     }
     return null;
   }
