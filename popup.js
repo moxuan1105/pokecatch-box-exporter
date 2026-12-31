@@ -22,6 +22,9 @@
   var solvePlan = 'income';
   var solveReport = null;
   var solveRemaining = null;
+  var solveLabel = '';
+  var catalogJob = 0;
+  var catalogSerial = 0;
   var currentUnderground = null;
   var currentGuideBox = null;
   var serverCatalog = null;
@@ -873,6 +876,27 @@
   }
 
   function onSolverMessage(msg) {
+    if (msg && msg.type === 'pcie-catalog-result') {
+      if (msg.id !== catalogJob) return;
+      catalogJob = 0;
+      if (msg.error || !msg.catalog) {
+        serverCatalog = null;
+        renderChallengeOptions();
+        return;
+      }
+      serverCatalog = msg.catalog;
+      challengeItems = [];
+      if (els.blocFlavor && !els.blocFlavor.options.length && serverCatalog.flavors) {
+        serverCatalog.flavors.forEach(function (row) {
+          var option = document.createElement('option');
+          option.value = row.value;
+          option.textContent = row.label;
+          els.blocFlavor.appendChild(option);
+        });
+      }
+      renderChallengeOptions();
+      return;
+    }
     if (!msg || msg.id !== solveJob) return;
     if (msg.type === 'pcie-solve-progress') {
       setLocalStatus('计算中：' + phaseText(msg.progress));
@@ -885,15 +909,24 @@
       INSUFFICIENT_STOCK: '可用成员不足，无法排满全天行程。',
       NO_LEGAL_TEAM: '可用成员无法组成合法的三人队。',
       MISSING_CONTEXT: 'Box 缺少地区连接或坑位信息，请更新书签重新导出。',
+      INVALID_TARGET: '该目标不在本机数据范围内，请更新扩展后重试。',
+      INVALID_BUDGET: '计算档位参数无效，请更新扩展后重试。',
+      INVALID_CONTEXT: '请求上下文无效，请更新扩展后重试。',
       CANCELLED: '已取消计算。'
     };
     if (result.status === 'complete' || result.status === 'partial') {
-      renderLocalTrips(result);
+      if (solveMode === 'underground') renderLocalTrips(result);
+      else renderChallengeResult(result);
     } else {
       solveTrips = [];
       els.localResult.hidden = true;
       setLocalStatus(reasons[result.reason] || ('计算失败：' + (result.reason || '未知错误')), true);
     }
+  }
+
+  function renderChallengeResult(report) {
+    var trips = serverReportTrips(report, solveLabel || '推荐');
+    renderSolveResults(trips, '本机计算完成，共 ' + trips.length + ' 组推荐队。');
   }
 
   function normalizeServerBase(url) {
@@ -942,6 +975,16 @@
     if (els.solveEngine) els.solveEngine.value = solveEngine;
     if (els.ugPlan) els.ugPlan.value = solvePlan;
     onSolveModeChange();
+    loadLocalCatalog();
+  }
+
+  // Ask the local recommendation worker for the challenge catalog (bloc /
+  // candy / world); the reply arrives as a pcie-catalog-result broadcast.
+  function loadLocalCatalog() {
+    catalogJob = ++catalogSerial;
+    try {
+      chrome.runtime.sendMessage({ type: 'pcie-catalog', id: catalogJob }, function () { void chrome.runtime.lastError; });
+    } catch (e) { catalogJob = 0; }
   }
 
   function onServerConfigChange() {
@@ -1037,21 +1080,22 @@
 
   function onSolveModeChange() {
     solveMode = els.solveMode ? els.solveMode.value : 'underground';
-    // 服务端计算暂已隐藏：本机计算目前只支持地下通道，其余选项停用。
+    // 神兽精英在游戏页本机计算；弹窗提供地下通道与方块 / 糖果 / 世界首领。
     if (els.solveMode) {
       Array.prototype.forEach.call(els.solveMode.options, function (option) {
-        option.disabled = option.value !== 'underground';
+        option.disabled = option.value === 'elite';
       });
     }
-    if (!solveMode || solveMode !== 'underground') {
+    if (!solveMode || solveMode === 'elite') {
       solveMode = 'underground';
       if (els.solveMode) els.solveMode.value = 'underground';
     }
-    if (els.ugTargets) els.ugTargets.hidden = false;
-    if (els.challengeTargets) els.challengeTargets.hidden = true;
+    var isUnderground = solveMode === 'underground';
+    if (els.ugTargets) els.ugTargets.hidden = !isUnderground;
+    if (els.challengeTargets) els.challengeTargets.hidden = isUnderground;
     if (els.challengeSearch) els.challengeSearch.hidden = true;
-    if (els.blocFlavor) els.blocFlavor.hidden = true;
-    if (els.caveSelects && els.caveSelects.length) initLocalSolver();
+    if (els.blocFlavor) els.blocFlavor.hidden = solveMode !== 'bloc';
+    if (isUnderground && els.caveSelects && els.caveSelects.length) initLocalSolver();
     solveEngine = 'local';
     if (els.solveEngine) els.solveEngine.value = 'local';
     syncUgPlanVisibility();
@@ -1317,12 +1361,70 @@
 
   function startSolve() {
     if (!currentBox) return;
-    if (solveMode !== 'underground') {
-      setLocalStatus('本机计算暂只支持地下通道，其他计算暂已隐藏。', true);
+    if (solveEngine === 'server') startServerSolve();
+    else if (solveMode === 'underground') startLocalSolve();
+    else startLocalChallengeSolve();
+  }
+
+  async function startLocalChallengeSolve() {
+    if (!currentBox) return;
+    var chosen = challengeItems[Number(els.challengeTarget && els.challengeTarget.value)];
+    if (!chosen) {
+      setLocalStatus('请先选择计算目标。', true);
       return;
     }
-    if (solveEngine === 'server') startServerSolve();
-    else startLocalSolve();
+    if (!currentTab || typeof currentTab.id !== 'number') {
+      setLocalStatus('无法读取当前游戏页，请重新打开弹窗后重试。', true);
+      return;
+    }
+    var jobId = ++solveJob;
+    solveTrips = [];
+    solveReport = null;
+    solveLabel = chosen.label;
+    resultBox = currentBox;
+    els.localResult.hidden = true;
+    els.solveLocal.disabled = true;
+    setLocalStatus('正在启动本机求解器…');
+    try {
+      await ensureOffscreen();
+      if (jobId !== solveJob) return;
+      var request = {
+        mode: solveMode,
+        box: currentBox,
+        revision: Date.now(),
+        target: chosen.target,
+        quality: (els.ugQuality && els.ugQuality.value) || 'quick',
+        night: false,
+        threads: solveThreads,
+        context: { simulation: true }
+      };
+      if (solveMode === 'bloc') {
+        request.target = Object.assign({}, chosen.target, {
+          flavor: (els.blocFlavor && els.blocFlavor.value) || 'all'
+        });
+      } else if (solveMode === 'candy') {
+        request.context = {
+          simulation: true,
+          borrowed: [],
+          todayType: chosen.target.type,
+          playedToday: false
+        };
+      }
+      chrome.runtime.sendMessage({ type: 'pcie-solve', id: jobId, request: request }, function (response) {
+        if (jobId !== solveJob) return;
+        var err = chrome.runtime.lastError && chrome.runtime.lastError.message;
+        if (!err && response && response.ok === false) err = response.error || '求解器拒绝任务';
+        if (err) {
+          els.solveLocal.disabled = false;
+          setLocalStatus('无法连接计算进程：' + err, true);
+        }
+      });
+    } catch (e) {
+      if (jobId === solveJob) {
+        els.solveLocal.disabled = false;
+        setLocalStatus('启动失败：' + describeError(e), true);
+      }
+    }
   }
 
   async function runUndergroundBoxInTab(tabId) {

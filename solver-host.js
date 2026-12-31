@@ -35,6 +35,11 @@
       var data = event.data;
       var entry = active.get(data.id);
       if (!entry) return;
+      if (data.catalog) {
+        active.delete(data.id);
+        deliver({ type: 'pcie-catalog-result', id: entry.clientId, catalog: data.catalog }, entry);
+        return;
+      }
       if (data.result) {
         active.delete(data.id);
         deliver({ type: 'pcie-solve-result', id: entry.clientId, result: data.result }, entry);
@@ -71,7 +76,24 @@
 
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     if (!msg || !msg.type) return;
-    if (msg.type === 'pcie-solve') {
+    if (msg.type === 'pcie-catalog') {
+      var catId = ++serial;
+      var catEntry = {
+        clientId: msg.id,
+        tabId: sender && sender.tab ? sender.tab.id : null,
+        frameId: sender ? sender.frameId : undefined
+      };
+      active.set(catId, catEntry);
+      try {
+        ensureRecoWorker().postMessage({ id: catId, type: 'catalog' });
+        sendResponse({ ok: true });
+      } catch (e) {
+        active.delete(catId);
+        var catError = String((e && e.message) || e);
+        deliver({ type: 'pcie-catalog-result', id: msg.id, error: catError }, catEntry);
+        sendResponse({ ok: false, error: catError });
+      }
+    } else if (msg.type === 'pcie-solve') {
       var id = ++serial;
       var entry = {
         clientId: msg.id,
