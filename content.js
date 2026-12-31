@@ -590,7 +590,7 @@
   var ugSolveSeq = 0;
   var ugSolveJob = '';
   var ugSolveBox = null;
-  var UG_LOCAL_CAVES = ['flooded', 'volcanic', 'crystal', 'dark', 'ancient', 'galleries'];
+  var ugSolveThemes = [];
   var UG_PHASE_ZH = {
     loading: '加载求解器', starting: '读取条件', profile: '分析库存',
     shortlist: '初筛队伍', plan: '编排行程', edits: '复核招式',
@@ -846,8 +846,62 @@
     } catch (e) { return false; }
   }
 
+  // The 12-cave solver returns wave branches; pick the trips for the open
+  // caves and fall back through node paths / plain trips for older reports.
+  function ugReportTrips(report, themes) {
+    const plan = (report && (report.income || report.easy)) || {};
+    const branches = plan.branches;
+    const order = UG_THEMES;
+    if (branches && Array.isArray(branches.byWave) && branches.byWave.length) {
+      const list = themes && themes.length ? themes : [];
+      const key = list.map(k => order.indexOf(k)).filter(i => i >= 0).sort((a, b) => a - b).join(',');
+      let all = [];
+      if (key) {
+        branches.byWave.forEach(wave => {
+          const node = wave && wave[key];
+          if (node && Array.isArray(node.trips)) all = all.concat(node.trips);
+        });
+      }
+      if (!all.length) {
+        branches.byWave.forEach(wave => {
+          const nodes = wave && Object.keys(wave);
+          if (nodes && nodes.length) {
+            const node = wave[nodes[0]];
+            if (node && Array.isArray(node.trips)) all = all.concat(node.trips);
+          }
+        });
+      }
+      if (all.length) return all;
+    }
+    if (branches && branches.nodes && typeof branches.nodes === 'object') {
+      const nodes = branches.nodes;
+      const keys = Object.keys(nodes);
+      let pathTrips = [];
+      let current = '';
+      let guard = 0;
+      while (nodes[current] && guard++ < 40) {
+        const node = nodes[current];
+        if (Array.isArray(node.trips)) pathTrips = pathTrips.concat(node.trips);
+        const prefix = current ? current + '/' : '';
+        let nextKey = null;
+        for (let i = 0; i < keys.length; i++) {
+          const candidate = keys[i];
+          if (candidate === current || candidate.indexOf(prefix) !== 0) continue;
+          const rest = candidate.slice(prefix.length);
+          if (!rest || rest.indexOf('/') !== -1) continue;
+          if (!nextKey || candidate < nextKey) nextKey = candidate;
+        }
+        if (!nextKey) break;
+        current = nextKey;
+      }
+      if (pathTrips.length) return pathTrips;
+    }
+    if (Array.isArray(plan.trips) && plan.trips.length) return plan.trips;
+    return (report && report.easy && Array.isArray(report.easy.trips) && report.easy.trips) || [];
+  }
+
   function showUgResults(report, box) {
-    const trips = (report.income && report.income.trips) || (report.easy && report.easy.trips) || [];
+    const trips = ugReportTrips(report, ugSolveThemes);
     const names = ugNameMap();
     const byId = {};
     (box.mons || []).forEach(m => { if (!byId[m.id]) byId[m.id] = m; });
@@ -920,12 +974,6 @@
       setUgPanelMessage('当前已开启的探险位置存在重复洞窟，无法计算，请检查后重试。', true);
       return;
     }
-    const supported = bays.filter(row => UG_LOCAL_CAVES.indexOf(row.theme) !== -1);
-    const skipped = bays.filter(row => UG_LOCAL_CAVES.indexOf(row.theme) === -1).map(row => row.theme);
-    if (!supported.length) {
-      setUgPanelMessage('本机求解器暂不支持当前洞窟（' + skipped.map(t => UG_CAVE_ZH[t] || t).join('、') + '），目前仅支持旧版 6 个洞窟。', true);
-      return;
-    }
     let prepared;
     try {
       prepared = readUgLocalBox();
@@ -938,7 +986,7 @@
       setUgPanelMessage('没有可用于地下通道的宝可梦：已出战过地下通道、正在捕捉神兽、寄养 / 糖果工厂等个体已排除。', true);
       return;
     }
-    const active = supported.map(row => row.theme);
+    const active = themes;
     box.underground = Object.assign({}, box.underground || {}, {
       extra: Math.max(0, active.length - 1),
       slots: active.length
@@ -947,12 +995,12 @@
     const jobId = 'ug-page-' + (++ugSolveSeq);
     ugSolveJob = jobId;
     ugSolveBox = box;
+    ugSolveThemes = active;
     ugBusy = true;
     syncUgButton();
     setUgPanelMessage(
       '正在本机计算（' + active.length + ' 个位置：' + active.map(t => UG_CAVE_ZH[t] || t).join('、') + '）… ' +
-      '可用 ' + box.mons.length + ' 只，已排除 ' + prepared.excluded + ' 只已出战地下通道 / 神兽捕捉中等不可用个体。' +
-      (skipped.length ? ' 已跳过暂不支持的洞窟：' + skipped.map(t => UG_CAVE_ZH[t] || t).join('、') + '。' : '')
+      '可用 ' + box.mons.length + ' 只，已排除 ' + prepared.excluded + ' 只已出战地下通道 / 神兽捕捉中等不可用个体。'
     );
     try {
       await ensureLocalSolver();
@@ -966,12 +1014,15 @@
           themes: active,
           quality: settings.ugQuality || 'quick'
         }
-      }, function () {
-        if (chrome.runtime.lastError && jobId === ugSolveJob && ugBusy) {
+      }, function (response) {
+        if (jobId !== ugSolveJob || !ugBusy) return;
+        var err = chrome.runtime.lastError && chrome.runtime.lastError.message;
+        if (!err && response && response.ok === false) err = response.error || '求解器拒绝任务';
+        if (err) {
           ugBusy = false;
           ugSolveBox = null;
           syncUgButton();
-          setUgPanelMessage('无法连接本机计算进程：' + chrome.runtime.lastError.message, true);
+          setUgPanelMessage('无法连接本机计算进程：' + err, true);
         }
       });
     } catch (e) {

@@ -46,19 +46,23 @@
     failAll('CANCELLED');
   }
 
-  chrome.runtime.onMessage.addListener(function (msg) {
+  chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     if (!msg || !msg.type) return;
     if (msg.type === 'pcie-solve') {
       var id = ++serial;
       active.set(id, { clientId: msg.id });
       try {
         ensureWorker().postMessage({ id: id, request: msg.request });
+        sendResponse({ ok: true });
       } catch (e) {
         active.delete(id);
-        send({ type: 'pcie-solve-result', id: msg.id, result: { status: 'error', reason: String((e && e.message) || e) } });
+        var error = String((e && e.message) || e);
+        send({ type: 'pcie-solve-result', id: msg.id, result: { status: 'error', reason: error } });
+        sendResponse({ ok: false, error: error });
       }
     } else if (msg.type === 'pcie-solve-cancel') {
       stopWorker();
+      sendResponse({ ok: true });
     }
   });
 })();

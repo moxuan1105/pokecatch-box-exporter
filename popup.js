@@ -1183,10 +1183,13 @@
           themes: themes,
           quality: (els.ugQuality && els.ugQuality.value) || 'quick'
         }
-      }, function () {
-        if (chrome.runtime.lastError && jobId === solveJob) {
+      }, function (response) {
+        if (jobId !== solveJob) return;
+        var err = chrome.runtime.lastError && chrome.runtime.lastError.message;
+        if (!err && response && response.ok === false) err = response.error || '求解器拒绝任务';
+        if (err) {
           els.solveLocal.disabled = false;
-          setLocalStatus('无法连接计算进程：' + chrome.runtime.lastError.message, true);
+          setLocalStatus('无法连接计算进程：' + err, true);
         }
       });
     } catch (e) {
