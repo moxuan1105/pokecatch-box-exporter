@@ -723,22 +723,30 @@
     }
   }
 
+  function localSolverErrorText(error) {
+    const text = String((error && error.message) || error || '未知错误');
+    if (/extension context invalidated|context invalidated/i.test(text)) {
+      return '扩展已更新或重新加载，请刷新游戏页（F5）后再试';
+    }
+    return text;
+  }
+
   function ensureLocalSolver() {
     return new Promise(function (resolve, reject) {
       try {
         chrome.runtime.sendMessage({ type: 'pcie-ensure-offscreen' }, function (response) {
           if (chrome.runtime.lastError) {
-            reject(new Error(chrome.runtime.lastError.message || '扩展后台不可用，请刷新游戏页后重试'));
+            reject(new Error(localSolverErrorText(chrome.runtime.lastError.message)));
             return;
           }
           if (!response || !response.ok) {
-            reject(new Error((response && response.error) || '无法启动本机求解器'));
+            reject(new Error(localSolverErrorText(response && response.error) || '无法启动本机求解器'));
             return;
           }
           resolve();
         });
       } catch (e) {
-        reject(e);
+        reject(new Error(localSolverErrorText(e)));
       }
     });
   }
@@ -1022,7 +1030,7 @@
           ugBusy = false;
           ugSolveBox = null;
           syncUgButton();
-          setUgPanelMessage('无法连接本机计算进程：' + err, true);
+          setUgPanelMessage('无法连接本机计算进程：' + localSolverErrorText(err), true);
         }
       });
     } catch (e) {
@@ -1030,7 +1038,7 @@
         ugBusy = false;
         ugSolveBox = null;
         syncUgButton();
-        setUgPanelMessage('启动本机计算失败：' + String((e && e.message) || e), true);
+        setUgPanelMessage('启动本机计算失败：' + localSolverErrorText(e), true);
       }
     }
   }
