@@ -463,7 +463,7 @@
       '.pcie-ug-panel{position:fixed;right:14px;top:74px;z-index:2147483640;width:min(380px,calc(100vw - 28px));max-height:72vh;overflow:auto;' +
       'background:#121d2e;color:#eaf3ff;border:1px solid #355272;border-radius:12px;box-shadow:0 12px 34px rgba(0,0,0,.55);padding:12px 13px;' +
       'font:13px/1.55 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;}' +
-      '.pcie-ug-panel h3{margin:0 0 8px;font-size:14px;display:flex;align-items:center;justify-content:space-between;gap:8px;}' +
+      '.pcie-ug-panel h3{margin:0 0 8px;font-size:14px;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:move;user-select:none;-webkit-user-select:none;touch-action:none;}' +
       '.pcie-ug-panel h3 button{background:none;border:0;color:#9ec0dd;font-size:16px;cursor:pointer;line-height:1;}' +
       '.pcie-ug-panel .pcie-ug-msg{margin:0;color:#b8d4ec;}' +
       '.pcie-ug-panel .pcie-ug-msg.err{color:#ff9b93;}' +
@@ -850,12 +850,73 @@
     return byId;
   }
 
+  function applyUgPanelPos(panel, left, top) {
+    if (!panel) return;
+    const width = panel.offsetWidth || 380;
+    const height = panel.offsetHeight || 200;
+    const maxX = Math.max(0, window.innerWidth - Math.min(width, window.innerWidth - 8));
+    const maxY = Math.max(0, window.innerHeight - Math.min(height, window.innerHeight - 8));
+    const x = Math.min(Math.max(0, Math.round(left)), maxX);
+    const y = Math.min(Math.max(0, Math.round(top)), Math.max(0, Math.min(maxY, window.innerHeight - 56)));
+    panel.style.left = x + 'px';
+    panel.style.top = y + 'px';
+    panel.style.right = 'auto';
+  }
+
+  // The results overlay can be dragged by its title bar; the position is
+  // remembered so the next calculation reopens where the user left it.
+  function makeUgPanelDraggable(panel) {
+    let drag = null;
+    panel.addEventListener('pointerdown', event => {
+      if (event.button !== 0) return;
+      const head = panel.querySelector('h3');
+      if (!head || !head.contains(event.target)) return;
+      if (event.target.closest('button, select, input, a')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const rect = panel.getBoundingClientRect();
+      drag = { dx: event.clientX - rect.left, dy: event.clientY - rect.top, id: event.pointerId };
+      applyUgPanelPos(panel, rect.left, rect.top);
+    });
+    // Listen on window so the drag keeps working when the pointer leaves
+    // the panel, without relying on pointer capture.
+    window.addEventListener('pointermove', event => {
+      if (!drag) return;
+      if (drag.id !== undefined && event.pointerId !== drag.id) return;
+      event.stopPropagation();
+      applyUgPanelPos(panel, event.clientX - drag.dx, event.clientY - drag.dy);
+    }, true);
+    const endDrag = event => {
+      if (!drag) return;
+      if (drag.id !== undefined && event.pointerId !== undefined && event.pointerId !== drag.id) return;
+      event.stopPropagation();
+      drag = null;
+      const left = parseInt(panel.style.left, 10) || 0;
+      const top = parseInt(panel.style.top, 10) || 0;
+      saveUgSettings({ ugPanelPos: { left: left, top: top } });
+    };
+    window.addEventListener('pointerup', endDrag, true);
+    window.addEventListener('pointercancel', endDrag, true);
+  }
+
+  function restoreUgPanelPos(panel) {
+    try {
+      chrome.storage.local.get({ ugPanelPos: null }, function (items) {
+        const pos = items && items.ugPanelPos;
+        if (!pos || !ugPanelEl || ugPanelEl !== panel || !panel.isConnected) return;
+        applyUgPanelPos(panel, Number(pos.left), Number(pos.top));
+      });
+    } catch (e) { /* ignore */ }
+  }
+
   function ensureUgPanel() {
     if (ugPanelEl && ugPanelEl.isConnected) return ugPanelEl;
     ugPanelEl = document.createElement('div');
     ugPanelEl.id = 'pcie-ug-server-panel';
     ugPanelEl.className = 'pcie-ug-panel';
     document.body.appendChild(ugPanelEl);
+    makeUgPanelDraggable(ugPanelEl);
+    restoreUgPanelPos(ugPanelEl);
     return ugPanelEl;
   }
 
