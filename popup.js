@@ -1097,12 +1097,6 @@
 
   function onSolveModeChange() {
     solveMode = els.solveMode ? els.solveMode.value : 'underground';
-    // 神兽精英在游戏页本机计算；弹窗提供地下通道与方块 / 糖果 / 世界首领。
-    if (els.solveMode) {
-      Array.prototype.forEach.call(els.solveMode.options, function (option) {
-        option.disabled = option.value === 'elite';
-      });
-    }
     if (!solveMode || solveMode === 'elite') {
       solveMode = 'underground';
       if (els.solveMode) els.solveMode.value = 'underground';
@@ -1110,7 +1104,7 @@
     var isUnderground = solveMode === 'underground';
     if (els.ugTargets) els.ugTargets.hidden = !isUnderground;
     if (els.challengeTargets) els.challengeTargets.hidden = isUnderground;
-    if (els.challengeSearch) els.challengeSearch.hidden = true;
+    if (els.challengeSearch) els.challengeSearch.hidden = solveMode !== 'elite';
     if (els.blocFlavor) els.blocFlavor.hidden = solveMode !== 'bloc';
     if (!isUnderground && catalogState !== 'ready') loadLocalCatalog();
     if (isUnderground && els.caveSelects && els.caveSelects.length) initLocalSolver();
