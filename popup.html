@@ -82,11 +82,12 @@
           <select id="bloc-flavor" aria-label="宝可方块口味" hidden></select>
         </div>
         <div id="ug-plan-row" class="solver-grid">
-          <label>方案偏好<select id="ug-plan" aria-label="方案偏好">
+          <label title="此选择会保存为默认值，地下通道页面浮层的「方案偏好」会使用它">方案偏好（默认）<select id="ug-plan" aria-label="方案偏好">
             <option value="income">总收益优先</option>
             <option value="easy">省操作优先（更少回访）</option>
           </select></label>
         </div>
+        <p class="hint">方案偏好与计算档位会保存为默认值：地下通道页面浮层与下次计算都直接沿用。</p>
         <div class="btn-row">
           <select id="ug-quality" aria-label="计算档位">
             <option value="quick">快速</option>

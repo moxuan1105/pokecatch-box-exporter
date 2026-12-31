@@ -1128,7 +1128,9 @@
 
   function syncUgPlanVisibility() {
     if (!els.ugPlanRow) return;
-    els.ugPlanRow.hidden = !(solveMode === 'underground' && solveEngine === 'local');
+    // Always visible: the plan/quality choices double as the defaults for
+    // the underground page panel (they share the same storage keys).
+    els.ugPlanRow.hidden = false;
   }
 
   function onUgPlanChange() {

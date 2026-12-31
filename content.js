@@ -1383,10 +1383,19 @@
         }
         if (changes.ugQuality && ['quick', 'standard', 'deep'].indexOf(changes.ugQuality.newValue) !== -1) {
           ugSettings.ugQuality = changes.ugQuality.newValue;
+          const qualitySel = document.querySelector('#pcie-ug-panel select[aria-label="本机计算档位"]');
+          if (qualitySel) qualitySel.value = ugSettings.ugQuality;
         }
         if (changes.ugPlan) {
           ugSettings.ugPlan = changes.ugPlan.newValue === 'easy' ? 'easy' : 'income';
           ugSolvePlan = ugSettings.ugPlan;
+          const planSel = document.querySelector('#pcie-ug-panel select[aria-label="本机计算方案偏好"]');
+          if (planSel) planSel.value = ugSettings.ugPlan;
+        }
+        if (changes.ugFullSim) {
+          ugSettings.ugFullSim = changes.ugFullSim.newValue === true;
+          const fullCheck = document.querySelector('#pcie-ug-panel .pcie-ug-fullsim input');
+          if (fullCheck) fullCheck.checked = ugSettings.ugFullSim;
         }
       });
     } catch (e) { /* ignore */ }
