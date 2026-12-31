@@ -1631,6 +1631,61 @@
     else head.appendChild(btn);
   }
 
+  function ensureChallengePickButton() {
+    // The Block Boss / Candy Factory / World Boss team panels reuse the
+    // #evt-pick dialog (with #evt-pick-head), not #screen-team.
+    const pick = document.querySelector('#evt-pick.open');
+    const head = pick && pick.querySelector('#evt-pick-head');
+    const existing = head && head.querySelector('.pcie-challenge-btn');
+    const h2 = head ? head.querySelector('h2') : null;
+    const text = h2 ? (h2.textContent || '') : '';
+    let mode = '';
+    if (/宝可方块首领/.test(text)) mode = 'bloc';
+    else if (/糖果工厂/.test(text)) mode = 'candy';
+    else if (/世界首领/.test(text)) mode = 'world';
+    if (!head || !mode) {
+      if (existing && head) existing.remove();
+      return;
+    }
+    if (existing) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'pcie-challenge-btn';
+    btn.className = 'btn small gold pcie-ug-solve-btn pcie-import-btn pcie-challenge-btn';
+    btn.textContent = challengeBusy ? '计算中…' : '本机计算';
+    btn.title = mode === 'bloc'
+      ? '按当前宝可方块首领在本机计算推荐队（不上传存档）'
+      : mode === 'candy'
+        ? '按今日糖果工厂属性在本机计算推荐队（不上传存档）'
+        : '按当前世界首领在本机计算护盾 / 捕获推荐队（不上传存档）';
+    btn.addEventListener('pointerdown', event => event.stopPropagation());
+    btn.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!challengeBusy) openChallengePanel(mode);
+    });
+    const sum = head.querySelector('.map-sum');
+    const opt = sum && sum.querySelector('#evt-opt');
+    if (opt && opt.parentElement === sum) sum.insertBefore(btn, opt);
+    else if (sum) sum.appendChild(btn);
+    else head.appendChild(btn);
+  }
+
+  // The .evt-leg icon in #evt-pick-head reveals the boss flavor (taste-*)
+  // for Block Boss or the type for the Candy Factory team panel.
+  function challengeLegDetect() {
+    const head = document.querySelector('#evt-pick.open #evt-pick-head');
+    const img = head && head.querySelector('.evt-leg img');
+    const src = img ? (img.getAttribute('src') || img.getAttribute('data-src') || '') : '';
+    const taste = /taste-(spicy|sour|dry|bitter|sweet)/.exec(src);
+    if (taste) {
+      return { flavor: { spicy: 'atk', sour: 'def', dry: 'spa', bitter: 'spd', sweet: 'spe' }[taste[1]] };
+    }
+    const type = /types?\/([a-z]+)\.png/.exec(src) || /type-([a-z]+)/.exec(src);
+    if (type && CHALLENGE_TYPES.indexOf(type[1]) !== -1) return { type: type[1] };
+    return {};
+  }
+
   function blocBossDetect() {
     const names = ugNameMap();
     // 1) a title suffix like 队伍·宝可方块首领·卡比兽
@@ -1656,12 +1711,24 @@
       });
     });
     if (ids.size === 1) return Array.from(ids)[0];
+    // 3) the boss portrait on the bloc screen behind the team dialog
+    const outside = $all('img[src*="assets/pokemon/"]').filter(img => visibleEl(img) &&
+      !img.closest('#evt-pick') && !img.closest('#screen-team'));
+    const behind = new Set();
+    outside.forEach(img => {
+      const src = img.getAttribute('src') || img.getAttribute('data-src') || '';
+      const m = /assets\/pokemon\/(?:shiny\/)?(\d+)\.png/.exec(src);
+      if (m && CHALLENGE_BLOC_BOSSES.indexOf(Number(m[1])) !== -1) behind.add(Number(m[1]));
+    });
+    if (behind.size === 1) return Array.from(behind)[0];
     return null;
   }
 
   function candyTypeDetect() {
     const typeRe = /\bt-(normal|fire|water|grass|electric|ice|fighting|poison|ground|flying|psychic|bug|rock|ghost|dragon|dark|steel|fairy)\b/;
+    const pick = document.querySelector('#evt-pick.open');
     const scopes = $all('[id*="candy" i], [class*="candy" i]').filter(visibleEl);
+    if (pick) scopes.unshift(pick);
     for (const scope of scopes) {
       const cm = typeRe.exec(scope.className || '');
       if (cm) return cm[1];
@@ -1695,11 +1762,13 @@
     head.appendChild(close);
     panel.appendChild(head);
 
-    const detected = mode === 'bloc' ? blocBossDetect() : candyTypeDetect();
+    const leg = challengeLegDetect();
+    const detected = mode === 'bloc' ? blocBossDetect() : (leg.type || candyTypeDetect());
     const row = document.createElement('div');
     row.className = 'pcie-ug-settings';
     const label = document.createElement('label');
-    label.appendChild(document.createTextNode(mode === 'bloc' ? '首领' : '今日属性'));
+    const labelText = mode === 'bloc' ? '首领' : mode === 'candy' ? '今日属性' : '目标';
+    label.appendChild(document.createTextNode(labelText));
     const sel = document.createElement('select');
     if (mode === 'bloc') {
       const names = ugNameMap();
@@ -1710,7 +1779,7 @@
         sel.appendChild(opt);
       });
       if (detected) sel.value = String(detected);
-    } else {
+    } else if (mode === 'candy') {
       CHALLENGE_TYPES.forEach(type => {
         const opt = document.createElement('option');
         opt.value = type;
@@ -1718,8 +1787,16 @@
         sel.appendChild(opt);
       });
       if (detected) sel.value = detected;
+    } else {
+      [['shield', '护盾队'], ['capture', '捕获队']].forEach(item => {
+        const opt = document.createElement('option');
+        opt.value = item[0];
+        opt.textContent = item[1];
+        sel.appendChild(opt);
+      });
+      sel.value = 'shield';
     }
-    sel.setAttribute('aria-label', mode === 'bloc' ? '方块首领' : '糖果工厂属性');
+    sel.setAttribute('aria-label', labelText);
     label.appendChild(sel);
     row.appendChild(label);
     let flavorSel = null;
@@ -1733,15 +1810,23 @@
         opt.textContent = FLAVOR_ZH[key];
         flavorSel.appendChild(opt);
       });
+      if (leg.flavor) flavorSel.value = leg.flavor;
       flavorSel.setAttribute('aria-label', '方块口味');
       flabel.appendChild(flavorSel);
       row.appendChild(flabel);
     }
     const hint = document.createElement('small');
     hint.className = 'pcie-ug-settings-hint';
-    hint.textContent = detected
-      ? '已自动识别，可直接开始计算。'
-      : (mode === 'bloc' ? '未能自动识别首领，请手动选择后开始计算。' : '未能自动识别今日属性，请按游戏内显示选择后开始计算。');
+    if (mode === 'bloc') {
+      hint.textContent = (detected ? '已识别当前首领' : '未能识别首领，请手动选择') +
+        (leg.flavor ? '；口味已按首领口味（' + FLAVOR_ZH[leg.flavor] + '）预选。' : '；口味默认全部，可手动选择。');
+    } else if (mode === 'candy') {
+      hint.textContent = detected
+        ? '已识别今日工厂属性，可直接开始计算。'
+        : '未能自动识别今日属性，请按游戏内显示选择后开始计算。';
+    } else {
+      hint.textContent = '护盾队按全天收益分配三支护盾队伍；捕获队按所选档位搜索捕获阵容。';
+    }
     row.appendChild(hint);
     panel.appendChild(row);
 
@@ -1752,12 +1837,18 @@
     start.addEventListener('click', () => {
       if (challengeBusy) return;
       const names = ugNameMap();
-      const targetLabel = mode === 'bloc'
-        ? (names[Number(sel.value)] || '#' + sel.value) + ' · ' + FLAVOR_ZH[flavorSel.value]
-        : '糖果工厂 · ' + (CHALLENGE_TYPE_ZH[sel.value] || sel.value);
-      const target = mode === 'bloc'
-        ? { id: Number(sel.value), flavor: flavorSel.value }
-        : { date: challengeParisDay(), fromFloor: 1, type: sel.value };
+      let targetLabel = '';
+      let target = null;
+      if (mode === 'bloc') {
+        targetLabel = (names[Number(sel.value)] || '#' + sel.value) + ' · ' + FLAVOR_ZH[flavorSel.value];
+        target = { id: Number(sel.value), flavor: flavorSel.value };
+      } else if (mode === 'candy') {
+        targetLabel = '糖果工厂 · ' + (CHALLENGE_TYPE_ZH[sel.value] || sel.value);
+        target = { date: challengeParisDay(), fromFloor: 1, type: sel.value };
+      } else {
+        targetLabel = '世界首领 · ' + (sel.value === 'capture' ? '捕获队' : '护盾队');
+        target = sel.value === 'capture' ? { phase: 'capture' } : { phase: 'shield', boost: 1 };
+      }
       runChallengeSolve(mode, target, targetLabel);
     });
     panel.appendChild(start);
@@ -2437,6 +2528,7 @@
     ensureEventButton();
     ensureUgServerButton();
     ensureEventServerButton();
+    ensureChallengePickButton();
     syncPlusButtons();
     syncCloseLoopsButton();
     if (IS_BOOM && (plusOne || plusAll) && teamScreenActive() && !pbSaveRefreshing &&
