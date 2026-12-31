@@ -61,6 +61,8 @@
 - 游戏页本机计算浮层内置「方案偏好 / 计算档位」设置行（与弹窗共用 `ugPlan` / `ugQuality` 存储键，弹窗的档位现也已持久化）；改方案即时切换结果，改档位下次计算生效。
 - 「自动」线程默认降为最多 4（手动仍可选至 8）：每个计算 Worker 都会加载一份约 2MB 的求解器包，线程过多加上大 Box 可能挤爆 offscreen 进程内存导致扩展崩溃。
 
+- 游戏页「队伍·宝可方块首领」与「队伍·糖果工厂」队伍界面标题栏注入「本机计算」按钮：点击后弹出目标面板（首领 16 选 + 口味，或今日属性 18 选；尝试从标题后缀 / 方块或糖果界面可见首领头像、属性图标自动识别并预选），确认后本机计算；结果面板可复制并可一键「导入首选队伍」（走队伍导入对话框，方块 10 格自动识别）。首领清单与攻略站 `data.bloc.bosses` 一致。
+
 ## 已同步 · 神兽挑战本机计算，服务端计算隐藏
 
 - 新增 `recommend-entry.js` → `recommend-worker.js`：打包攻略站 `createRecommendationSolver`（elite / bloc / candy / world），由 `solver-host.js` 按 `request.mode` 路由（非 underground 走 recommend Worker），复用同一套嵌套 `compute-worker.js` 并行槽与线程数设置。

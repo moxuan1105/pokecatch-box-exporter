@@ -571,11 +571,13 @@
   function ensureTeamButton() {
     // Several team panels can be open at once (main team screen, Block Boss modal).
     $all('#screen-team .team-panel .map-head').forEach(head => {
-      if (head.querySelector('.pcie-import-btn')) return;
-      const btn = makeImportButton('team');
-      const sum = head.querySelector('#team-sum');
-      if (sum && sum.parentElement === head) head.insertBefore(btn, sum);
-      else head.appendChild(btn);
+      if (!head.querySelector('.pcie-import-btn')) {
+        const btn = makeImportButton('team');
+        const sum = head.querySelector('#team-sum');
+        if (sum && sum.parentElement === head) head.insertBefore(btn, sum);
+        else head.appendChild(btn);
+      }
+      ensureChallengeButtonInHead(head);
     });
   }
 
@@ -1556,6 +1558,374 @@
     if (sum && opt && opt.parentElement === sum) sum.insertBefore(btn, opt);
     else if (sum) sum.appendChild(btn);
     else head.appendChild(btn);
+  }
+
+  // ---------- Block Boss / Candy Factory local solving ----------
+
+  // Mirrors the guide's data/win-targets.json bloc boss list.
+  var CHALLENGE_BLOC_BOSSES = [143, 217, 463, 631, 317, 89, 518, 321, 71, 450, 306, 604, 473, 297, 214, 279];
+  var CHALLENGE_TYPES = ['normal', 'fire', 'water', 'grass', 'electric', 'ice', 'fighting', 'poison',
+    'ground', 'flying', 'psychic', 'bug', 'rock', 'ghost', 'dragon', 'dark', 'steel', 'fairy'];
+  var CHALLENGE_TYPE_ZH = {
+    normal: '一般', fire: '火', water: '水', grass: '草', electric: '电', ice: '冰',
+    fighting: '格斗', poison: '毒', ground: '地面', flying: '飞行', psychic: '超能力',
+    bug: '虫', rock: '岩石', ghost: '幽灵', dragon: '龙', dark: '恶', steel: '钢', fairy: '妖精'
+  };
+  var FLAVOR_ZH = { all: '全部口味', atk: '辣（物攻）', def: '酸（物防）', spa: '涩（特攻）', spd: '苦（特防）', spe: '甜（速度）' };
+  var challengeBusy = false;
+  var challengeSolveJob = '';
+  var challengeSolveBox = null;
+  var challengeSolveLabel = '';
+  var challengeSolveSettings = null;
+
+  function challengeParisDay() {
+    try {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit'
+      }).formatToParts(new Date());
+      const out = {};
+      parts.forEach(part => { out[part.type] = part.value; });
+      return out.year + '-' + out.month + '-' + out.day;
+    } catch (e) {
+      return new Date().toISOString().slice(0, 10);
+    }
+  }
+
+  function challengeModeFromHead(head) {
+    const text = (head && head.textContent) || '';
+    if (/宝可方块首领/.test(text)) return 'bloc';
+    if (/糖果工厂/.test(text)) return 'candy';
+    return '';
+  }
+
+  function syncChallengeButtons() {
+    $all('.pcie-challenge-btn').forEach(btn => {
+      btn.textContent = challengeBusy ? '计算中…' : '本机计算';
+      btn.disabled = challengeBusy;
+    });
+  }
+
+  function ensureChallengeButtonInHead(head) {
+    const mode = challengeModeFromHead(head);
+    const existing = head.querySelector('.pcie-challenge-btn');
+    if (!mode) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (existing) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn small gold pcie-ug-solve-btn pcie-import-btn pcie-challenge-btn';
+    btn.textContent = challengeBusy ? '计算中…' : '本机计算';
+    btn.title = mode === 'bloc'
+      ? '按当前宝可方块首领在本机计算推荐队（不上传存档）'
+      : '按今日糖果工厂属性在本机计算推荐队（不上传存档）';
+    btn.addEventListener('pointerdown', event => event.stopPropagation());
+    btn.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!challengeBusy) openChallengePanel(mode);
+    });
+    const importBtn = head.querySelector('.pcie-import-btn:not(.pcie-challenge-btn)');
+    if (importBtn && importBtn.parentElement === head) head.insertBefore(btn, importBtn);
+    else head.appendChild(btn);
+  }
+
+  function blocBossDetect() {
+    const names = ugNameMap();
+    // 1) a title suffix like 队伍·宝可方块首领·卡比兽
+    const heads = $all('#screen-team .team-panel .map-head');
+    for (const head of heads) {
+      const h2 = head.querySelector('h2');
+      const text = (h2 ? h2.textContent : '').replace(/\s+/g, ' ').trim();
+      const m = /宝可方块首领\s*[·•]\s*(.+)$/.exec(text);
+      if (m) {
+        const name = m[1].trim();
+        const hit = CHALLENGE_BLOC_BOSSES.find(id => names[id] === name);
+        if (hit) return hit;
+      }
+    }
+    // 2) a single visible boss portrait inside bloc / boss scoped elements
+    const ids = new Set();
+    const scopes = $all('[id*="bloc" i], [class*="bloc" i], [id*="boss" i], [class*="boss" i]').filter(visibleEl);
+    scopes.forEach(scope => {
+      $all('img[src*="assets/pokemon/"]', scope).forEach(img => {
+        const src = img.getAttribute('src') || img.getAttribute('data-src') || '';
+        const m = /assets\/pokemon\/(?:shiny\/)?(\d+)\.png/.exec(src);
+        if (m && CHALLENGE_BLOC_BOSSES.indexOf(Number(m[1])) !== -1) ids.add(Number(m[1]));
+      });
+    });
+    if (ids.size === 1) return Array.from(ids)[0];
+    return null;
+  }
+
+  function candyTypeDetect() {
+    const typeRe = /\bt-(normal|fire|water|grass|electric|ice|fighting|poison|ground|flying|psychic|bug|rock|ghost|dragon|dark|steel|fairy)\b/;
+    const scopes = $all('[id*="candy" i], [class*="candy" i]').filter(visibleEl);
+    for (const scope of scopes) {
+      const cm = typeRe.exec(scope.className || '');
+      if (cm) return cm[1];
+      const inner = scope.querySelector('[class*="t-"]');
+      if (inner) {
+        const im = typeRe.exec(inner.className || '');
+        if (im) return im[1];
+      }
+      const img = scope.querySelector('img[src*="type"]');
+      if (img) {
+        const tm = /types?\/([a-z]+)\.png/.exec(img.getAttribute('src') || '');
+        if (tm && CHALLENGE_TYPES.indexOf(tm[1]) !== -1) return tm[1];
+      }
+      const text = scope.textContent || '';
+      const zh = CHALLENGE_TYPES.find(type => text.indexOf(CHALLENGE_TYPE_ZH[type] + '属性') !== -1);
+      if (zh) return zh;
+    }
+    return null;
+  }
+
+  function openChallengePanel(mode) {
+    const panel = ensureUgPanel();
+    panel.innerHTML = '';
+    const head = document.createElement('h3');
+    head.textContent = (mode === 'bloc' ? '宝可方块首领 · 本机计算' : '糖果工厂 · 本机计算');
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = '×';
+    close.title = '关闭';
+    close.addEventListener('click', hideUgPanel);
+    head.appendChild(close);
+    panel.appendChild(head);
+
+    const detected = mode === 'bloc' ? blocBossDetect() : candyTypeDetect();
+    const row = document.createElement('div');
+    row.className = 'pcie-ug-settings';
+    const label = document.createElement('label');
+    label.appendChild(document.createTextNode(mode === 'bloc' ? '首领' : '今日属性'));
+    const sel = document.createElement('select');
+    if (mode === 'bloc') {
+      const names = ugNameMap();
+      CHALLENGE_BLOC_BOSSES.forEach(id => {
+        const opt = document.createElement('option');
+        opt.value = String(id);
+        opt.textContent = names[id] || ('#' + id);
+        sel.appendChild(opt);
+      });
+      if (detected) sel.value = String(detected);
+    } else {
+      CHALLENGE_TYPES.forEach(type => {
+        const opt = document.createElement('option');
+        opt.value = type;
+        opt.textContent = CHALLENGE_TYPE_ZH[type] || type;
+        sel.appendChild(opt);
+      });
+      if (detected) sel.value = detected;
+    }
+    sel.setAttribute('aria-label', mode === 'bloc' ? '方块首领' : '糖果工厂属性');
+    label.appendChild(sel);
+    row.appendChild(label);
+    let flavorSel = null;
+    if (mode === 'bloc') {
+      const flabel = document.createElement('label');
+      flabel.appendChild(document.createTextNode('口味'));
+      flavorSel = document.createElement('select');
+      Object.keys(FLAVOR_ZH).forEach(key => {
+        const opt = document.createElement('option');
+        opt.value = key;
+        opt.textContent = FLAVOR_ZH[key];
+        flavorSel.appendChild(opt);
+      });
+      flavorSel.setAttribute('aria-label', '方块口味');
+      flabel.appendChild(flavorSel);
+      row.appendChild(flabel);
+    }
+    const hint = document.createElement('small');
+    hint.className = 'pcie-ug-settings-hint';
+    hint.textContent = detected
+      ? '已自动识别，可直接开始计算。'
+      : (mode === 'bloc' ? '未能自动识别首领，请手动选择后开始计算。' : '未能自动识别今日属性，请按游戏内显示选择后开始计算。');
+    row.appendChild(hint);
+    panel.appendChild(row);
+
+    const start = document.createElement('button');
+    start.type = 'button';
+    start.className = 'pcie-ug-all';
+    start.textContent = '开始计算';
+    start.addEventListener('click', () => {
+      if (challengeBusy) return;
+      const names = ugNameMap();
+      const targetLabel = mode === 'bloc'
+        ? (names[Number(sel.value)] || '#' + sel.value) + ' · ' + FLAVOR_ZH[flavorSel.value]
+        : '糖果工厂 · ' + (CHALLENGE_TYPE_ZH[sel.value] || sel.value);
+      const target = mode === 'bloc'
+        ? { id: Number(sel.value), flavor: flavorSel.value }
+        : { date: challengeParisDay(), fromFloor: 1, type: sel.value };
+      runChallengeSolve(mode, target, targetLabel);
+    });
+    panel.appendChild(start);
+  }
+
+  async function runChallengeSolve(mode, target, label) {
+    if (challengeBusy) return;
+    let box;
+    try {
+      box = readUgBox();
+    } catch (e) {
+      setUgPanelMessage(String((e && e.message) || e), true);
+      return;
+    }
+    if (!box.mons || !box.mons.length) {
+      setUgPanelMessage('当前库存没有可出战的宝可梦。', true);
+      return;
+    }
+    const settings = await readUgSettings();
+    challengeSolveSettings = settings;
+    challengeSolveBox = box;
+    challengeSolveLabel = label;
+    const jobId = 'challenge-' + (++evtSolveSeq);
+    challengeSolveJob = jobId;
+    challengeBusy = true;
+    syncChallengeButtons();
+    setUgPanelMessage('正在本机计算（' + label + '）… 可用 ' + box.mons.length + ' 只。');
+    try {
+      await ensureLocalSolver();
+      if (jobId !== challengeSolveJob) return;
+      chrome.runtime.sendMessage({
+        type: 'pcie-solve',
+        id: jobId,
+        request: {
+          mode: mode,
+          box: box,
+          revision: Date.now(),
+          target: target,
+          quality: settings.ugQuality || 'quick',
+          night: false,
+          context: mode === 'candy'
+            ? { simulation: true, borrowed: [], todayType: target.type, playedToday: false }
+            : { simulation: true },
+          threads: settings.solveThreads || 'auto'
+        }
+      }, function (response) {
+        if (jobId !== challengeSolveJob || !challengeBusy) return;
+        const err = chrome.runtime.lastError && chrome.runtime.lastError.message;
+        if (!err && response && response.ok === false) err = response.error || '求解器拒绝任务';
+        if (err) {
+          challengeBusy = false;
+          syncChallengeButtons();
+          setUgPanelMessage('无法连接本机计算进程：' + localSolverErrorText(err), true);
+        }
+      });
+    } catch (e) {
+      if (jobId !== challengeSolveJob) return;
+      challengeBusy = false;
+      syncChallengeButtons();
+      setUgPanelMessage('启动本机计算失败：' + localSolverErrorText(e), true);
+    }
+  }
+
+  function challengePlans(report) {
+    if (!report) return [];
+    if (Array.isArray(report.plans) && report.plans.length) return report.plans.slice(0, 3);
+    if (report.recommendation || report.finalists) {
+      const list = [];
+      if (report.recommendation) list.push(report.recommendation);
+      (report.finalists || []).forEach(plan => list.push(plan));
+      return list.slice(0, 3);
+    }
+    if (Array.isArray(report.teams) && report.teams.length) return report.teams.slice(0, 5);
+    if (report.order) return [{ order: report.order }];
+    return [];
+  }
+
+  function showChallengeResults(report) {
+    const plans = challengePlans(report);
+    if (!plans.length) {
+      setUgPanelMessage('求解完成，但当前库存没有可用方案。');
+      return;
+    }
+    const panel = ensureUgPanel();
+    panel.innerHTML = '';
+    const head = document.createElement('h3');
+    head.textContent = (challengeSolveLabel || '挑战') + ' · 本机推荐（' + plans.length + ' 队）';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = '×';
+    close.title = '关闭';
+    close.addEventListener('click', hideUgPanel);
+    head.appendChild(close);
+    panel.appendChild(head);
+    const lines = [];
+    plans.forEach((plan, i) => {
+      const members = evtTeamFromOrder(plan.order, challengeSolveBox);
+      const title = '方案 ' + (i + 1) + (i === 0 ? '（首选）' : '');
+      const text = '推荐队 · ' + challengeSolveLabel + '\n' + members.join('、');
+      lines.push(text);
+      const row = document.createElement('div');
+      row.className = 'pcie-ug-row';
+      const info = document.createElement('span');
+      const b = document.createElement('b');
+      b.textContent = title;
+      info.appendChild(b);
+      info.appendChild(document.createTextNode(' · ' + (members.join('、') || '无可映射成员')));
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pcie-ug-copy';
+      btn.textContent = '复制';
+      btn.addEventListener('click', async () => {
+        btn.textContent = (await ugCopyText(text)) ? '已复制' : '复制失败';
+        setTimeout(() => { btn.textContent = '复制'; }, 1500);
+      });
+      row.appendChild(info);
+      row.appendChild(btn);
+      panel.appendChild(row);
+    });
+    const fill = document.createElement('button');
+    fill.type = 'button';
+    fill.className = 'pcie-ug-all';
+    fill.textContent = '导入首选队伍';
+    fill.addEventListener('click', () => { autoChallengeImport(lines[0]).catch(() => {}); });
+    panel.appendChild(fill);
+  }
+
+  async function autoChallengeImport(text) {
+    if (!text) return;
+    if (!teamScreenActive() && !eventPickerOpen()) {
+      setUgPanelMessage('队伍界面已关闭，请重新打开后再试。', true);
+      return;
+    }
+    hideUgPanel();
+    openDialog('team');
+    ui.input.value = text;
+    await renderPreview();
+    if (!dialog) return;
+    if (!dialog.plan || !dialog.plan.rows.some(row => row.status === 'ok')) {
+      setDialogResult('推荐队成员不在当前库存或当前不可加入，无法自动导入，请检查后手动导入。', true);
+      return;
+    }
+    await onImportClick();
+  }
+
+  function onChallengeLocalMessage(msg) {
+    if (!msg || msg.id !== challengeSolveJob || !challengeBusy) return;
+    if (msg.type === 'pcie-solve-progress') {
+      setUgPanelMessage('本机计算中：' + ugProgressText(msg.progress) + '…');
+      return;
+    }
+    if (msg.type !== 'pcie-solve-result') return;
+    challengeBusy = false;
+    syncChallengeButtons();
+    const result = msg.result || {};
+    if (result.status === 'complete' || result.status === 'partial') {
+      showChallengeResults(result);
+    } else {
+      const reasons = {
+        INVALID_TARGET: '目标无效，请确认首领 / 属性选择。',
+        INVALID_BUDGET: '计算档位参数无效，请更新扩展后重试。',
+        INVALID_CONTEXT: '请求上下文无效，请更新扩展后重试。',
+        INVALID_BOX: '导出的库存格式无效，请刷新游戏页后重试。',
+        CANCELLED: '已取消计算。'
+      };
+      setUgPanelMessage('本机计算失败：' +
+        (reasons[result.reason] || UG_ERROR_ZH[result.reason] || result.reason || '未知错误'), true);
+    }
   }
 
   function readSaveCached() {
@@ -2897,6 +3267,7 @@
     initUgButtonSetting();
     try { chrome.runtime.onMessage.addListener(onUgLocalMessage); } catch (e) { /* ignore */ }
     try { chrome.runtime.onMessage.addListener(onEvtLocalMessage); } catch (e) { /* ignore */ }
+    try { chrome.runtime.onMessage.addListener(onChallengeLocalMessage); } catch (e) { /* ignore */ }
     setInterval(syncUi, 250);
   }
 
