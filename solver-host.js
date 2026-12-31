@@ -7,13 +7,23 @@
   var serial = 0;
   var active = new Map();
 
-  function send(msg) {
-    try { chrome.runtime.sendMessage(msg); } catch (e) { /* receiver closed */ }
+  // Offscreen documents lack chrome.tabs, and chrome.runtime.sendMessage does
+  // not reach content scripts. Attach the originating tab so background.js can
+  // relay the message with chrome.tabs.sendMessage; popup/extension pages still
+  // receive the runtime broadcast because they never set a target tab.
+  function deliver(msg, entry) {
+    var payload = msg;
+    if (entry && entry.tabId !== undefined && entry.tabId !== null) {
+      payload = Object.assign({}, msg, { targetTabId: entry.tabId, targetFrameId: entry.frameId });
+    }
+    try {
+      chrome.runtime.sendMessage(payload, function () { void chrome.runtime.lastError; });
+    } catch (e) { /* receiver closed */ }
   }
 
   function failAll(reason) {
     active.forEach(function (entry) {
-      send({ type: 'pcie-solve-result', id: entry.clientId, result: { status: 'error', reason: reason } });
+      deliver({ type: 'pcie-solve-result', id: entry.clientId, result: { status: 'error', reason: reason } }, entry);
     });
     active.clear();
   }
@@ -27,9 +37,9 @@
       if (!entry) return;
       if (data.result) {
         active.delete(data.id);
-        send({ type: 'pcie-solve-result', id: entry.clientId, result: data.result });
+        deliver({ type: 'pcie-solve-result', id: entry.clientId, result: data.result }, entry);
       } else {
-        send({ type: 'pcie-solve-progress', id: entry.clientId, progress: data.progress });
+        deliver({ type: 'pcie-solve-progress', id: entry.clientId, progress: data.progress }, entry);
       }
     };
     worker.onerror = function (event) {
@@ -50,14 +60,19 @@
     if (!msg || !msg.type) return;
     if (msg.type === 'pcie-solve') {
       var id = ++serial;
-      active.set(id, { clientId: msg.id });
+      var entry = {
+        clientId: msg.id,
+        tabId: sender && sender.tab ? sender.tab.id : null,
+        frameId: sender ? sender.frameId : undefined
+      };
+      active.set(id, entry);
       try {
         ensureWorker().postMessage({ id: id, request: msg.request });
         sendResponse({ ok: true });
       } catch (e) {
         active.delete(id);
         var error = String((e && e.message) || e);
-        send({ type: 'pcie-solve-result', id: msg.id, result: { status: 'error', reason: error } });
+        deliver({ type: 'pcie-solve-result', id: msg.id, result: { status: 'error', reason: error } }, entry);
         sendResponse({ ok: false, error: error });
       }
     } else if (msg.type === 'pcie-solve-cancel') {

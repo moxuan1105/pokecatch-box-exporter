@@ -52,3 +52,4 @@
 
 - `build-solver.mjs` 同时产出 `solver-worker.js`（ESM，求解调度）与 `compute-worker.js`（IIFE，单个并行计算槽），求解器通过嵌套 Worker 真正并行计算，创建失败时回退到线程内模拟槽位。
 - 弹窗底部新增「本机计算线程数」设置（`chrome.storage.local` 键 `solveThreads`），可选自动（逻辑核心数一半）或 1 / 2 / 4 / 8 …（不超过当前电脑逻辑核心数，且求解器最多 8 线程）；弹窗与游戏页「本机计算」按钮均按该设置请求 `threads`。
+- 修复游戏页「本机计算」一直停在计算中：offscreen 文档只能使用 `chrome.runtime`，且 `chrome.runtime.sendMessage` 不会送达 content script；现由 `solver-host.js` 附带来源标签页信息，`background.js` 用 `chrome.tabs.sendMessage` 把进度与结果转发到对应标签页。

@@ -51,6 +51,20 @@
     try { port.postMessage({ type: 'ready' }); } catch (e) { /* ignore */ }
   });
 
+  // Offscreen documents only have chrome.runtime (no chrome.tabs), and
+  // runtime.sendMessage never reaches content scripts. Relay solver progress
+  // and results to the originating tab with chrome.tabs.sendMessage.
+  chrome.runtime.onMessage.addListener(function (msg) {
+    if (!msg || !msg.targetTabId) return;
+    if (msg.type !== 'pcie-solve-progress' && msg.type !== 'pcie-solve-result') return;
+    var options = msg.targetFrameId !== undefined && msg.targetFrameId !== null
+      ? { frameId: msg.targetFrameId }
+      : {};
+    try {
+      chrome.tabs.sendMessage(msg.targetTabId, msg, options, function () { void chrome.runtime.lastError; });
+    } catch (e) { /* tab closed */ }
+  });
+
   // Content scripts cannot create offscreen documents themselves; do it here
   // so the Underground page can run the local solver without opening the popup.
   async function ensureOffscreenDocument() {
