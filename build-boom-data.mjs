@@ -66,14 +66,37 @@ const zones = boomBosses.map(b => {
 // ---------- win-rules-boom.json ----------
 const overrides = boom.CONFIG.MOVE_POWER_OVERRIDES || {};
 const statusEffects = boom.STATUS.MOVES || {};
+// Superset: start from the PokeCatch move table (its keys cover every ban
+// entry the save can carry) and override with Boom's own move data, so
+// parseBox accepts banned moves while Boom mons fight with Boom values.
 const moves = {};
+for (const [key, move] of Object.entries(pcRules.moves)) {
+  const boomMove = boom.MOVES[key];
+  const out = {
+    type: move.type,
+    cat: move.cat,
+    power: move.power,
+    accuracy: move.accuracy
+  };
+  if (move.effect !== undefined) out.effect = move.effect;
+  if (move.chance !== undefined) out.chance = move.chance;
+  if (boomMove) {
+    out.type = boomMove.type;
+    out.cat = boomMove.cat;
+    out.power = Object.hasOwn(overrides, key) ? overrides[key] : boomMove.power;
+    out.accuracy = (Number(boomMove.acc) || 100) / 100;
+    const fx = statusEffects[key];
+    if (fx) { out.effect = fx[0]; out.chance = fx[1] / 100; }
+    else { delete out.effect; delete out.chance; }
+  }
+  moves[key] = out;
+}
 for (const [key, move] of Object.entries(boom.MOVES)) {
+  if (moves[key]) continue;
   const out = {
     type: move.type,
     cat: move.cat,
     power: Object.hasOwn(overrides, key) ? overrides[key] : move.power,
-    // Boom exposes raw acc (0-100); PC-game derived accuracy is not exported
-    // by the bundle, so scale it into the same 0..1 range.
     accuracy: (Number(move.acc) || 100) / 100
   };
   const fx = statusEffects[key];
