@@ -30,6 +30,7 @@
   CAVES.forEach(function (row) { caveName[row[0]] = row[1]; });
   var solveJob = 0;
   var solveTrips = [];
+  var solveThemes = [];
   var resultBox = null;
   var localNameById = null;
 
@@ -695,8 +696,63 @@
     setLocalStatus(message || ('计算完成，共 ' + solveTrips.length + ' 组推荐队。'));
   }
 
+  function undergroundTrips(report, themes) {
+    var plan = (report && (report.income || report.easy)) || {};
+    var branches = plan.branches;
+    if (branches && Array.isArray(branches.byWave) && branches.byWave.length) {
+      var order = CAVES.map(function (row) { return row[0]; });
+      var list = themes && themes.length ? themes : [];
+      var key = list.map(function (k) { return order.indexOf(k); })
+        .filter(function (i) { return i >= 0; })
+        .sort(function (a, b) { return a - b; })
+        .join(',');
+      var all = [];
+      if (key) {
+        branches.byWave.forEach(function (wave) {
+          var node = wave && wave[key];
+          if (node && Array.isArray(node.trips)) all = all.concat(node.trips);
+        });
+      }
+      if (!all.length) {
+        branches.byWave.forEach(function (wave) {
+          var nodes = wave && Object.keys(wave);
+          if (nodes && nodes.length) {
+            var node = wave[nodes[0]];
+            if (node && Array.isArray(node.trips)) all = all.concat(node.trips);
+          }
+        });
+      }
+      if (all.length) return all;
+    }
+    if (branches && branches.nodes && typeof branches.nodes === 'object') {
+      var nodes = branches.nodes;
+      var keys = Object.keys(nodes);
+      var pathTrips = [];
+      var current = '';
+      var guard = 0;
+      while (nodes[current] && guard++ < 40) {
+        var node = nodes[current];
+        if (Array.isArray(node.trips)) pathTrips = pathTrips.concat(node.trips);
+        var prefix = current ? current + '/' : '';
+        var nextKey = null;
+        for (var i = 0; i < keys.length; i++) {
+          var candidate = keys[i];
+          if (candidate === current || candidate.indexOf(prefix) !== 0) continue;
+          var rest = candidate.slice(prefix.length);
+          if (!rest || rest.indexOf('/') !== -1) continue;
+          if (!nextKey || candidate < nextKey) nextKey = candidate;
+        }
+        if (!nextKey) break;
+        current = nextKey;
+      }
+      if (pathTrips.length) return pathTrips;
+    }
+    if (Array.isArray(plan.trips) && plan.trips.length) return plan.trips;
+    return (report && report.easy && Array.isArray(report.easy.trips) && report.easy.trips) || [];
+  }
+
   function renderLocalTrips(report) {
-    var trips = (report.income && report.income.trips) || (report.easy && report.easy.trips) || [];
+    var trips = undergroundTrips(report, solveThemes);
     renderSolveResults(trips.map(function (trip, i) {
       return {
         order: trip.order,
@@ -890,7 +946,7 @@
       if (Array.isArray(order) && order.length) trips.push({ title: title, order: order });
     };
     if (solveMode === 'underground') {
-      var list = (report.income && report.income.trips) || (report.easy && report.easy.trips) || [];
+      var list = undergroundTrips(report, solveThemes);
       list.forEach(function (trip, i) {
         push('第 ' + (i + 1) + ' 趟 · ' + (caveName[trip.theme] || trip.theme || '地下'), trip.order);
       });
@@ -933,6 +989,7 @@
         setLocalStatus('请至少选择一个已开启的坑位，且洞窟不能重复。', true);
         return;
       }
+      solveThemes = activeThemes;
     }
     if (solveMode !== 'underground' && (!serverCatalog || !challengeItems.length)) {
       await loadServerCatalog();
@@ -1082,19 +1139,14 @@
       setLocalStatus('坑位洞窟不能重复。', true);
       return;
     }
-    var legacyThemes = ['flooded', 'volcanic', 'crystal', 'dark', 'ancient', 'galleries'];
-    var skipped = selected.filter(function (t) { return legacyThemes.indexOf(t) === -1; });
-    var themes = selected.filter(function (t) { return legacyThemes.indexOf(t) !== -1; });
-    if (!themes.length) {
-      setLocalStatus('本机求解器仅支持旧版 6 个洞窟，新主题（繁茂 / 工业 / 冰封 / 骸骨 / 巢穴 / 陨石）请改用服务端计算。', true);
-      return;
-    }
+    var themes = selected;
     if (!currentTab || typeof currentTab.id !== 'number') {
       setLocalStatus('无法读取当前游戏页，请重新打开弹窗后重试。', true);
       return;
     }
     var jobId = ++solveJob;
     solveTrips = [];
+    solveThemes = themes;
     els.localResult.hidden = true;
     els.solveLocal.disabled = true;
     setLocalStatus('正在读取当前可出战的宝可梦…');
@@ -1119,8 +1171,7 @@
       resultBox = solveBox;
       var excluded = prepared.excluded || 0;
       setLocalStatus('正在启动本机求解器…' +
-        (excluded ? '已排除 ' + excluded + ' 只已出战地下通道 / 神兽捕捉中等不可用个体。' : '') +
-        (skipped.length ? ' 已跳过暂不支持的洞窟：' + skipped.map(function (t) { return caveName[t] || t; }).join('、') + '。' : ''));
+        (excluded ? '已排除 ' + excluded + ' 只已出战地下通道 / 神兽捕捉中等不可用个体。' : ''));
       await ensureOffscreen();
       if (jobId !== solveJob) return;
       chrome.runtime.sendMessage({
