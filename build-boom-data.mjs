@@ -342,10 +342,18 @@ const undergroundThemes = (boom.CONFIG.UNDERGROUND.THEMES || []).map(t => t.key)
 const ugThemes = undergroundThemes.map((key, i) => ({
   ...(pcTargets.underground.themes.find(t => t.key === key) || { key, id: i, types: [] })
 }));
+// Boom's client bundle only ships the 5 base regions' boss table; its Kalos
+// region bosses (716 Xerneas … 721 Volcanion, incl. 72001) and Kalos mega
+// raids are server-side content. Fall back to the PokeCatch 0.6.401 rows so
+// the 神兽挑战/精英 catalog exposes them (PC rows include hp/power/tiers/adj,
+// which is the best available tuning until Boom's own numbers surface).
+const boomZoneIds = new Set(zones.map(z => z.id));
+const fallbackZones = pcTargets.zones.filter(z => !boomZoneIds.has(z.id) && !boomRegions.includes(z.region));
+const allZones = [...zones, ...fallbackZones];
 const targets = {
   ...pcTargets,
   ...meta,
-  zones,
+  zones: allZones,
   // Keep the PokeCatch region/league tables unfiltered: Boom saves can carry
   // eliteProgress.access.regions entries (e.g. "kalos") that parseBox
   // validates against targets.leagues, and the stats/pools are PokeCatch
@@ -355,8 +363,12 @@ const targets = {
   leagues: pcTargets.leagues,
   events: (pcTargets.events || []).filter(e => e && (!e.id || stats[e.id])),
   underground: { ...pcTargets.underground, themes: ugThemes },
-  // Boom v0.5.02 has no mega chapter raids and no public chapter raids.
-  extraZones: (pcTargets.extraZones || []).filter(z => boomRegions.includes(z.region)),
+  // All PokeCatch extraZones: the 8 roam bosses plus 8 Kalos mega encounters
+  // (71501/71502/73801/73811/73821/73831/73841/77191) that Boom gates behind
+  // the server. Merge any extra entries Boom itself defines (none today).
+  extraZones: pcTargets.extraZones,
+  // Boom v0.5.02 has no chapter raids (PC chapter numbering runs past Boom's
+  // 84 chapters, so those rows cannot be reused).
   chapterRaids: [],
   leagueTiers: boom.CONFIG.ELITE.TIERS,
   elite: boom.CONFIG.ELITE,
@@ -434,5 +446,5 @@ writeFileSync(join(here, 'boom-win-reference.json'), JSON.stringify({
 
 console.log('Boom data written:');
 console.log('  rules: stats', Object.keys(stats).length, '(native worker +' + nativeStats + ', PokeCatch superset +' + pcFallbackCount + ', moves +' + nativeMoves + ')');
-console.log('  targets: zones', zones.length, 'regions', boomRegions.join(','), 'ug themes', undergroundThemes.join(','));
+console.log('  targets: zones', allZones.length, '(+' + fallbackZones.length + ' PokeCatch Kalos fallback)', 'extraZones', targets.extraZones.length, 'leagues', targets.leagues.length, 'ug themes', undergroundThemes.join(','));
 console.log('  index:', Object.keys(index).length);
