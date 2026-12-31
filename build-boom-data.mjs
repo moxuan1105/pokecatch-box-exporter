@@ -1,10 +1,11 @@
 // Build Poke'Boom v0.5.02 data files in the same schema as the guide's
 // win-rules.json / win-targets.json so the existing solver can be rebuilt
 // with Boom data via an esbuild alias (no guide site changes).
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const guide = join(here, '..', 'pokecatch-online-guide');
@@ -184,6 +185,112 @@ if (holidayIdx >= 0) {
 // them; unknown ids (Kalos species 651-721, megas 70000+species*10+n, region
 // formes) stay server-side in Boom and are skipped by parseBox.
 
+// ---------- Native Kalos / mega / region-form data from local-start-worker.js ----------
+// browser-entry.js only ships the 649-species core; the client's local battle
+// worker (public static file, no login needed) carries the Kalos expansion:
+// baseInputs() (species 650-721), megaInputs() (mega formes), regular/split/
+// trim/pattern/weather/female forms, the `learned` extra-move table and
+// definitions3 (Boom's Kalos move definitions). This is Boom's own data and
+// takes precedence over the PokeCatch superset fallback below.
+function loadBoomWorker() {
+  const candidates = [
+    join(guide, 'scripts', 'cache', 'pokeboom', '0.5.02', 'local-start-worker.js'),
+    join(here, '..', 'pokeboom-jsfile', 'local-start-worker.js')
+  ];
+  const file = candidates.find(p => existsSync(p));
+  if (!file) return null;
+  const sandbox = {
+    self: { postMessage() {}, addEventListener() {}, location: { origin: 'https://pokeboom-online.club' } },
+    console, URL, TextEncoder, TextDecoder, crypto, structuredClone,
+    performance: { now: () => 0 }, setTimeout, clearTimeout,
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } }
+  };
+  sandbox.globalThis = sandbox;
+  const ctx = vm.createContext(sandbox);
+  vm.runInContext(readFileSync(file, 'utf8'), ctx, { timeout: 30000 });
+  return { file, eval: expr => vm.runInContext(expr, ctx, { timeout: 15000 }) };
+}
+const boomWorker = loadBoomWorker();
+let nativeStats = 0, nativeMoves = 0;
+if (boomWorker) {
+  // Same rule as the worker's mergeKalosLearn: the `learned` map adds extra
+  // moves to a species; a conflicting level or duplicate throws there too.
+  const learned = boomWorker.eval('learned');
+  const mergeLearned = (id, existing) => {
+    const result = existing.map(row => [...row]);
+    for (const [level, key] of learned.get(id) || []) {
+      const rows = result.filter(row => row[1] === key);
+      if (rows.length > 1 || rows.some(row => row[0] !== level)) {
+        throw new Error('learn level mismatch ' + id + ' ' + key);
+      }
+      if (!rows.length) result.push([level, key]);
+    }
+    return result.sort((a, b) => a[0] - b[0]);
+  };
+  const commonName = id => inlineNames[id] || (pcIndex[String(id)] && pcIndex[String(id)].nameZh) || ('#' + id);
+  // 1) Kalos species 650-721 (familyInputs + specialInputs, contiguous).
+  for (const { def } of boomWorker.eval('baseInputs()')) {
+    if (stats[def.id] || !def.stats || !def.types) continue;
+    stats[def.id] = { base: def.stats, types: def.types, learn: mergeLearned(def.id, def.learn || []) };
+    inlineNames[def.id] = def.name;
+    nativeStats++;
+  }
+  // 2) Mega formes: 70000 + base*10 + slot. Stats come as [hp,atk,def,spa,spd,spe],
+  //    learn is the base learn list plus the mega's extra moves.
+  for (const m of boomWorker.eval('megaInputs()')) {
+    if (stats[m.id] || !Array.isArray(m.stats)) continue;
+    const parent = stats[m.base];
+    const s6 = m.stats;
+    const learn = [...((parent && parent.learn) || []), ...(m.extra || [])]
+      .map(row => [row[0], row[1]])
+      .sort((a, b) => a[0] - b[0]);
+    stats[m.id] = {
+      base: { hp: s6[0], atk: s6[1], def: s6[2], spa: s6[3], spd: s6[4], spe: s6[5] },
+      types: m.types,
+      learn
+    };
+    inlineNames[m.id] = commonName(m.base) + '（超级）';
+    nativeStats++;
+  }
+  // 3) Region / pattern / weather / split / female forms inherit the base
+  //    species' stats & learn list unless the row supplies its own.
+  const addForm = (id, base, opts = {}) => {
+    if (stats[id] || id === base) return;
+    const parent = stats[base];
+    if (!parent) return;
+    const learn = opts.learn ? opts.learn : mergeLearned(base, parent.learn);
+    stats[id] = { base: opts.stats || parent.base, types: opts.types || parent.types, learn };
+    inlineNames[id] = opts.name
+      ? (opts.form ? opts.name + '（' + opts.form + '）' : opts.name)
+      : commonName(base) + '（' + (opts.form || opts.slug || '形态') + '）';
+    nativeStats++;
+  };
+  for (const r of boomWorker.eval('regularInputs()')) addForm(r.id, r.base, { stats: r.stats, form: r.form });
+  for (const r of boomWorker.eval('splitForms()')) addForm(r.id, r.base, { stats: r.stats, form: r.form });
+  for (const r of boomWorker.eval('trimForms()')) addForm(r.id, r.base, { form: r.form });
+  for (const r of boomWorker.eval('patternForms()')) addForm(r.id, r.base, { form: r.form });
+  for (const r of boomWorker.eval('weatherForms()')) {
+    const fields = boomWorker.eval('weatherFields(' + r.id + ')') || {};
+    addForm(r.id, r.base, {
+      stats: r.stats, types: fields.types, learn: fields.learn,
+      form: r.form, name: fields.name
+    });
+  }
+  const spiky = boomWorker.eval('typeof spikyForm === "function" ? spikyForm() : null');
+  if (spiky) addForm(spiky.id, spiky.base, { form: spiky.form });
+  for (const [base, , zh] of boomWorker.eval('definitions')) {
+    addForm(base * 100 + 1, base, { form: '雌性', name: zh });
+  }
+  // 4) Boom's own Kalos move definitions (type/power/acc/cat). Moves the
+  //    PokeCatch superset already ships must match Boom's values; only the
+  //    missing ones are added here.
+  for (const [key, , type, power, acc, cat] of boomWorker.eval('definitions3')) {
+    if (moves[key]) continue;
+    moves[key] = { type, cat, power, accuracy: (Number(acc) || 100) / 100 };
+    nativeMoves++;
+  }
+}
+
 // ---------- PokeCatch superset fallback ----------
 // Boom v0.5.02 gates its Kalos species (651-721), mega formes
 // (70000 + species*10 + n) and gender/pattern formes behind the server and
@@ -326,6 +433,6 @@ writeFileSync(join(here, 'boom-win-reference.json'), JSON.stringify({
 }));
 
 console.log('Boom data written:');
-console.log('  rules: stats', Object.keys(stats).length, '(+' + pcFallbackCount + ' from PokeCatch superset)', 'moves', Object.keys(moves).length);
+console.log('  rules: stats', Object.keys(stats).length, '(native worker +' + nativeStats + ', PokeCatch superset +' + pcFallbackCount + ', moves +' + nativeMoves + ')');
 console.log('  targets: zones', zones.length, 'regions', boomRegions.join(','), 'ug themes', undergroundThemes.join(','));
 console.log('  index:', Object.keys(index).length);
