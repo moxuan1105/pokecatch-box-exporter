@@ -1,11 +1,15 @@
 // Offscreen document host: owns the local Underground solver Web Worker and
 // the local recommendation solver Worker (elite / bloc / candy / world).
-// MV3 service workers are terminated after 30s, so long computations live here.
+// Poke'Boom uses its own data-built pair of workers (boom-*.js) selected by
+// msg.boom. MV3 service workers are terminated after 30s, so long
+// computations live here.
 (function () {
   'use strict';
 
   var solverWorker = null;
   var recoWorker = null;
+  var boomSolverWorker = null;
+  var boomRecoWorker = null;
   var serial = 0;
   var active = new Map();
 
@@ -30,6 +34,13 @@
     active.clear();
   }
 
+  function forget(worker) {
+    if (solverWorker === worker) solverWorker = null;
+    if (recoWorker === worker) recoWorker = null;
+    if (boomSolverWorker === worker) boomSolverWorker = null;
+    if (boomRecoWorker === worker) boomRecoWorker = null;
+  }
+
   function attachWorker(worker) {
     worker.onmessage = function (event) {
       var data = event.data;
@@ -49,28 +60,35 @@
     };
     worker.onerror = function (event) {
       failAll((event && event.message) || 'WORKER_ERROR');
-      if (solverWorker === worker) solverWorker = null;
-      if (recoWorker === worker) recoWorker = null;
+      forget(worker);
       worker.terminate();
     };
     return worker;
   }
 
-  function ensureSolverWorker() {
-    if (solverWorker) return solverWorker;
-    solverWorker = attachWorker(new Worker('solver-worker.js', { type: 'module' }));
+  function ensureSolverWorker(boom) {
+    if (boom) {
+      if (!boomSolverWorker) boomSolverWorker = attachWorker(new Worker('boom-solver-worker.js', { type: 'module' }));
+      return boomSolverWorker;
+    }
+    if (!solverWorker) solverWorker = attachWorker(new Worker('solver-worker.js', { type: 'module' }));
     return solverWorker;
   }
 
-  function ensureRecoWorker() {
-    if (recoWorker) return recoWorker;
-    recoWorker = attachWorker(new Worker('recommend-worker.js'));
+  function ensureRecoWorker(boom) {
+    if (boom) {
+      if (!boomRecoWorker) boomRecoWorker = attachWorker(new Worker('boom-recommend-worker.js'));
+      return boomRecoWorker;
+    }
+    if (!recoWorker) recoWorker = attachWorker(new Worker('recommend-worker.js'));
     return recoWorker;
   }
 
   function stopWorker() {
-    if (solverWorker) { solverWorker.terminate(); solverWorker = null; }
-    if (recoWorker) { recoWorker.terminate(); recoWorker = null; }
+    [solverWorker, recoWorker, boomSolverWorker, boomRecoWorker].forEach(function (worker) {
+      if (worker) worker.terminate();
+    });
+    solverWorker = recoWorker = boomSolverWorker = boomRecoWorker = null;
     failAll('CANCELLED');
   }
 
@@ -85,7 +103,7 @@
       };
       active.set(catId, catEntry);
       try {
-        ensureRecoWorker().postMessage({ id: catId, type: 'catalog' });
+        ensureRecoWorker(msg.boom === true).postMessage({ id: catId, type: 'catalog' });
         sendResponse({ ok: true });
       } catch (e) {
         active.delete(catId);
@@ -95,6 +113,7 @@
       }
     } else if (msg.type === 'pcie-solve') {
       var id = ++serial;
+      var boom = msg.boom === true || !!(msg.request && msg.request.boom);
       var entry = {
         clientId: msg.id,
         tabId: sender && sender.tab ? sender.tab.id : null,
@@ -103,9 +122,11 @@
       active.set(id, entry);
       try {
         var worker = msg.request && msg.request.mode && msg.request.mode !== 'underground'
-          ? ensureRecoWorker()
-          : ensureSolverWorker();
-        worker.postMessage({ id: id, request: msg.request });
+          ? ensureRecoWorker(boom)
+          : ensureSolverWorker(boom);
+        var request = Object.assign({}, msg.request);
+        delete request.boom;
+        worker.postMessage({ id: id, request: request });
         sendResponse({ ok: true });
       } catch (e) {
         active.delete(id);

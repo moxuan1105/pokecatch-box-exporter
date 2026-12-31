@@ -1026,13 +1026,8 @@
     return row;
   }
 
-  const UG_BOOM_NOTE = '本机计算使用 PokeCatch 0.6.401 规则数据；Poke\'Boom 的 Boss 强度与战斗表不同，胜率与推荐队仅供横向参考，请以实战为准。';
   function appendBoomWarning(panel) {
-    if (!IS_BOOM) return;
-    const warn = document.createElement('p');
-    warn.className = 'pcie-ug-msg err';
-    warn.textContent = UG_BOOM_NOTE;
-    panel.appendChild(warn);
+    // Poke'Boom now has its own data-built solver workers; no warning needed.
   }
 
   function setUgPanelMessage(text, isError) {
@@ -1305,6 +1300,7 @@
       chrome.runtime.sendMessage({
         type: 'pcie-solve',
         id: jobId,
+        boom: IS_BOOM,
         request: {
           box: box,
           revision: Date.now(),
@@ -1604,7 +1600,7 @@
 
   function evtSendRequest(encounter, shinyFoe) {
     const jobId = evtSolveJob;
-    chrome.runtime.sendMessage({ type: 'pcie-solve', id: jobId, request: evtLocalRequest(encounter, shinyFoe) }, function (response) {
+    chrome.runtime.sendMessage({ type: 'pcie-solve', id: jobId, boom: IS_BOOM, request: evtLocalRequest(encounter, shinyFoe) }, function (response) {
       if (jobId !== evtSolveJob || !evtBusy) return;
       const err = chrome.runtime.lastError && chrome.runtime.lastError.message;
       if (!err && response && response.ok === false) err = response.error || '求解器拒绝任务';
@@ -2094,6 +2090,7 @@
       chrome.runtime.sendMessage({
         type: 'pcie-solve',
         id: jobId,
+        boom: IS_BOOM,
         request: {
           mode: mode,
           box: box,

@@ -208,13 +208,10 @@
     }
   }
 
-  // The local solver ships PokeCatch 0.6.401 battle rules; Poke'Boom bosses
-  // have their own balance, so challenge results there are indicative only.
+  // Poke'Boom now has its own data-built solver workers (boom-*.js).
   function boomTabActive() {
     return isPokeboomUrl(currentTab && currentTab.url);
   }
-
-  const BOOM_SOLVER_WARNING = 'Poke\'Boom 提示：本机计算使用 PokeCatch 0.6.401 规则数据，Boss 强度与战斗表和 Poke\'Boom 不同，胜率与推荐队仅供横向参考，请以实战为准。';
 
   function isGameUrl(value) {
     if (!value) return false;
@@ -767,13 +764,6 @@
     solveTrips = trips || [];
     els.localResult.textContent = '';
     els.localTrips.textContent = '';
-    if (boomTabActive()) {
-      var boomWarn = document.createElement('p');
-      boomWarn.className = 'hint';
-      boomWarn.style.color = 'var(--danger)';
-      boomWarn.textContent = BOOM_SOLVER_WARNING;
-      els.localResult.appendChild(boomWarn);
-    }
     if (!solveTrips.length) {
       els.localResult.hidden = true;
       setLocalStatus(message || '求解完成，但当前库存没有排出可用队伍。');
@@ -1020,7 +1010,7 @@
     renderChallengeOptions();
     ensureOffscreen().then(function () {
       if (jobId !== catalogJob) return;
-      chrome.runtime.sendMessage({ type: 'pcie-catalog', id: jobId }, function () { void chrome.runtime.lastError; });
+      chrome.runtime.sendMessage({ type: 'pcie-catalog', id: jobId, boom: boomTabActive() }, function () { void chrome.runtime.lastError; });
     }).catch(function (e) {
       if (jobId !== catalogJob) return;
       catalogJob = 0;
@@ -1452,7 +1442,7 @@
     resultBox = currentBox;
     els.localResult.hidden = true;
     els.solveLocal.disabled = true;
-    setLocalStatus('正在启动本机求解器…' + (boomTabActive() ? '（' + BOOM_SOLVER_WARNING + '）' : ''));
+    setLocalStatus('正在启动本机求解器…');
     try {
       await ensureOffscreen();
       if (jobId !== solveJob) return;
@@ -1478,7 +1468,7 @@
           playedToday: false
         };
       }
-      chrome.runtime.sendMessage({ type: 'pcie-solve', id: jobId, request: request }, function (response) {
+      chrome.runtime.sendMessage({ type: 'pcie-solve', id: jobId, boom: boomTabActive(), request: request }, function (response) {
         if (jobId !== solveJob) return;
         var err = chrome.runtime.lastError && chrome.runtime.lastError.message;
         if (!err && response && response.ok === false) err = response.error || '求解器拒绝任务';
@@ -1597,13 +1587,13 @@
         ? '今日地下通道剩余 ' + solveRemaining + ' / ' + ugStatus.maxTrips + ' 趟。'
         : '';
       setLocalStatus('正在启动本机求解器…' + remainText +
-        (boomTabActive() ? '（' + BOOM_SOLVER_WARNING + '）' : '') +
         (excluded ? '已排除 ' + excluded + ' 只已出战地下通道 / 神兽捕捉中等不可用个体。' : ''));
       await ensureOffscreen();
       if (jobId !== solveJob) return;
       chrome.runtime.sendMessage({
         type: 'pcie-solve',
         id: jobId,
+        boom: boomTabActive(),
         request: {
           box: solveBox,
           revision: Date.now(),
