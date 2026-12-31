@@ -367,9 +367,10 @@ const targets = {
   // (71501/71502/73801/73811/73821/73831/73841/77191) that Boom gates behind
   // the server. Merge any extra entries Boom itself defines (none today).
   extraZones: pcTargets.extraZones,
-  // Boom v0.5.02 has no chapter raids (PC chapter numbering runs past Boom's
-  // 84 chapters, so those rows cannot be reused).
-  chapterRaids: [],
+  // Boom v0.5.02 ships no chapter-raid rows in the client bundle; reuse the
+  // PokeCatch 0.6.401 chapter-raid entries as fallback (the catalog target
+  // only carries id/encounter/shinyFoe; solver reads hp/power from this row).
+  chapterRaids: pcTargets.chapterRaids,
   leagueTiers: boom.CONFIG.ELITE.TIERS,
   elite: boom.CONFIG.ELITE,
   legendZone: boom.CONFIG.LEGEND_ZONE,
