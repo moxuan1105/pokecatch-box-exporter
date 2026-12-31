@@ -608,7 +608,7 @@
   var ugSolveRemaining = null;
   var ugLastResult = null;
   var ugLastBox = null;
-  var ugSettings = { ugQuality: 'quick', ugPlan: 'income' };
+  var ugSettings = { ugQuality: 'quick', ugPlan: 'income', ugFullSim: false };
   var UG_PHASE_ZH = {
     loading: '加载求解器', starting: '读取条件', profile: '分析库存',
     shortlist: '初筛队伍', plan: '编排行程', edits: '复核招式',
@@ -695,7 +695,7 @@
   function readUgSettings() {
     return new Promise(resolve => {
       try {
-        chrome.storage.local.get({ ugServerButton: true, serverUrl: '', serverToken: '', ugQuality: 'quick', solveThreads: 'auto', ugPlan: 'income' }, data => resolve(data || {}));
+        chrome.storage.local.get({ ugServerButton: true, serverUrl: '', serverToken: '', ugQuality: 'quick', solveThreads: 'auto', ugPlan: 'income', ugFullSim: false }, data => resolve(data || {}));
       } catch (e) { resolve({}); }
     });
   }
@@ -760,6 +760,28 @@
       trimmed.box.game = IS_BOOM ? 'pokeboom' : 'pokecatch';
       return {
         box: trimmed.box, total: full.mons.length, excluded: full.mons.length - trimmed.box.mons.length,
+        underground: typeof PokeCatchBox.undergroundStatus === 'function' ? PokeCatchBox.undergroundStatus(save) : null
+      };
+    } catch (e) {
+      throw new Error('解析本机存档失败：' + String((e && e.message) || e));
+    }
+  }
+
+  // Full-simulation mode ("完整模拟") mirrors the guide's My-Box simulator:
+  // every Box member is available (nothing is excluded for being away,
+  // dispatched today, in the factory, ...), and the Box's own Underground
+  // progress (slots / extra / assignments) is passed through untouched.
+  async function readUgFullBox() {
+    const save = await readUgSave();
+    if (typeof PokeCatchBox === 'undefined' || !PokeCatchBox.pickBox) {
+      throw new Error('扩展存档解析模块未加载，请刷新游戏页后重试。');
+    }
+    try {
+      const full = PokeCatchBox.pickBox(save);
+      const trimmed = PokeCatchBox.trimToKnown(full, PokeCatchBox.knownIds());
+      trimmed.box.game = IS_BOOM ? 'pokeboom' : 'pokecatch';
+      return {
+        box: trimmed.box, total: full.mons.length, excluded: 0,
         underground: typeof PokeCatchBox.undergroundStatus === 'function' ? PokeCatchBox.undergroundStatus(save) : null
       };
     } catch (e) {
@@ -975,6 +997,24 @@
     });
     qualityLabel.appendChild(qualitySel);
     row.appendChild(qualityLabel);
+
+    const fullLabel = document.createElement('label');
+    fullLabel.className = 'pcie-ug-fullsim';
+    const fullCheck = document.createElement('input');
+    fullCheck.type = 'checkbox';
+    fullCheck.checked = ugSettings.ugFullSim === true;
+    fullCheck.addEventListener('change', () => {
+      ugSettings.ugFullSim = fullCheck.checked;
+      saveUgSettings({ ugFullSim: ugSettings.ugFullSim });
+      hint.textContent = fullCheck.checked
+        ? '完整模拟将在下次计算时按攻略站口径使用全部坑位与全天趟数（不排除已出战个体）。'
+        : '';
+    });
+    fullLabel.appendChild(fullCheck);
+    fullLabel.appendChild(document.createTextNode('完整模拟（对齐攻略站）'));
+    fullLabel.title = '按攻略站「我的 Box」模拟的口径计算：不排除已出战 / 工厂等个体，使用存档本身的坑位数量，显示全天完整方案。';
+    row.appendChild(fullLabel);
+
     const hint = document.createElement('small');
     hint.className = 'pcie-ug-settings-hint';
     row.appendChild(hint);
@@ -1188,9 +1228,11 @@
       setUgPanelMessage('当前已开启的探险位置存在重复洞窟，无法计算，请检查后重试。', true);
       return;
     }
+    const settings = await readUgSettings();
+    const fullSim = settings.ugFullSim === true;
     let prepared;
     try {
-      prepared = await readUgLocalBox();
+      prepared = fullSim ? await readUgFullBox() : await readUgLocalBox();
     } catch (e) {
       setUgPanelMessage(String((e && e.message) || e), true);
       return;
@@ -1201,13 +1243,27 @@
       return;
     }
     const active = themes;
-    box.underground = Object.assign({}, box.underground || {}, {
-      extra: Math.max(0, active.length - 1),
-      slots: active.length
-    });
-    const settings = await readUgSettings();
+    if (fullSim) {
+      // Guide-aligned full simulation: keep the Box's own Underground
+      // progress (slots / extra / assignments) and require every bay to
+      // have a cave, exactly like the guide's My-Box simulator.
+      const slots = box.underground ? Number(box.underground.slots) || 0 : 0;
+      if (!slots) {
+        setUgPanelMessage('完整模拟需要存档包含地下通道进度（坑位数量），请先在游戏中开启地下通道。', true);
+        return;
+      }
+      if (active.length !== slots) {
+        setUgPanelMessage('完整模拟按攻略站口径使用全部 ' + slots + ' 个坑位：请先为每个坑位选择洞窟，再点击「本机计算」。', true);
+        return;
+      }
+    } else {
+      box.underground = Object.assign({}, box.underground || {}, {
+        extra: Math.max(0, active.length - 1),
+        slots: active.length
+      });
+    }
     const ugStatus = prepared.underground || null;
-    ugSolveRemaining = ugStatus && typeof ugStatus.remaining === 'number' ? ugStatus.remaining : null;
+    ugSolveRemaining = !fullSim && ugStatus && typeof ugStatus.remaining === 'number' ? ugStatus.remaining : null;
     ugSolvePlan = settings.ugPlan === 'easy' ? 'easy' : 'income';
     ugLastResult = null;
     ugLastBox = null;
@@ -1221,8 +1277,10 @@
       ? ' 今日地下通道剩余 ' + ugSolveRemaining + ' / ' + ugStatus.maxTrips + ' 趟。'
       : '';
     setUgPanelMessage(
-      '正在本机计算（' + active.length + ' 个位置：' + active.map(t => UG_CAVE_ZH[t] || t).join('、') + '）… ' +
-      '可用 ' + box.mons.length + ' 只，已排除 ' + prepared.excluded + ' 只已出战地下通道 / 神兽捕捉中等不可用个体。' + remainText
+      '正在本机计算（' + (fullSim ? '完整模拟 · ' : '') + active.length + ' 个位置：' + active.map(t => UG_CAVE_ZH[t] || t).join('、') + '）… ' +
+      '可用 ' + box.mons.length + ' 只' +
+      (prepared.excluded ? '，已排除 ' + prepared.excluded + ' 只已出战地下通道 / 神兽捕捉中等不可用个体。' : '。') +
+      remainText
     );
     try {
       await ensureLocalSolver();
@@ -1299,11 +1357,12 @@
 
   function initUgButtonSetting() {
     try {
-      chrome.storage.local.get({ ugServerButton: true, evtServerButton: true, ugQuality: 'quick', ugPlan: 'income' }, items => {
+      chrome.storage.local.get({ ugServerButton: true, evtServerButton: true, ugQuality: 'quick', ugPlan: 'income', ugFullSim: false }, items => {
         ugBtnEnabled = !(items && items.ugServerButton === false);
         evtBtnEnabled = !(items && items.evtServerButton === false);
         if (items && ['quick', 'standard', 'deep'].indexOf(items.ugQuality) !== -1) ugSettings.ugQuality = items.ugQuality;
         if (items && items.ugPlan === 'easy') ugSettings.ugPlan = 'easy';
+        if (items && items.ugFullSim === true) ugSettings.ugFullSim = true;
         ensureUgServerButton();
         ensureEventServerButton();
       });

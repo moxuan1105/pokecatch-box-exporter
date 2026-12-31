@@ -90,6 +90,7 @@
       ugQuality: $('ug-quality'),
       ugPlan: $('ug-plan'),
       ugPlanRow: $('ug-plan-row'),
+      ugFullSim: $('ug-full-sim'),
       solveThreads: $('solve-threads'),
       solveThreadsHint: $('solve-threads-hint'),
       solveLocal: $('solve-local'),
@@ -122,6 +123,7 @@
     if (els.solveThreads) els.solveThreads.addEventListener('change', onSolveThreadsChange);
     if (els.ugPlan) els.ugPlan.addEventListener('change', onUgPlanChange);
     if (els.ugQuality) els.ugQuality.addEventListener('change', onUgQualityChange);
+    if (els.ugFullSim) els.ugFullSim.addEventListener('change', onUgFullSimChange);
     if (els.serverUrl) els.serverUrl.addEventListener('change', onServerConfigChange);
     if (els.serverToken) els.serverToken.addEventListener('change', onServerConfigChange);
     if (els.challengeSearch) els.challengeSearch.addEventListener('input', renderChallengeOptions);
@@ -963,7 +965,7 @@
 
   async function initServerConfig() {
     try {
-      var saved = await chrome.storage.local.get(['serverUrl', 'serverToken', 'solveMode', 'solveEngineV2', 'ugPlan']);
+      var saved = await chrome.storage.local.get(['serverUrl', 'serverToken', 'solveMode', 'solveEngineV2', 'ugPlan', 'ugFullSim']);
       if (saved.serverUrl) serverUrl = normalizeServerBase(saved.serverUrl) || defaultServerUrl;
       if (typeof saved.serverToken === 'string') serverToken = saved.serverToken;
       if (saved.solveMode) solveMode = saved.solveMode;
@@ -977,6 +979,7 @@
     if (els.solveMode) els.solveMode.value = solveMode;
     if (els.solveEngine) els.solveEngine.value = solveEngine;
     if (els.ugPlan) els.ugPlan.value = solvePlan;
+    if (els.ugFullSim) els.ugFullSim.checked = saved.ugFullSim === true;
     onSolveModeChange();
     loadLocalCatalog();
   }
@@ -1141,6 +1144,11 @@
       var value = ['quick', 'standard', 'deep'].indexOf(saved.ugQuality) !== -1 ? saved.ugQuality : 'quick';
       if (els.ugQuality) els.ugQuality.value = value;
     } catch (e) { /* ignore */ }
+  }
+
+  async function onUgFullSimChange() {
+    if (!els.ugFullSim) return;
+    try { await chrome.storage.local.set({ ugFullSim: els.ugFullSim.checked === true }); } catch (e) { /* ignore */ }
   }
 
   async function onUgQualityChange() {
@@ -1455,12 +1463,12 @@
     }
   }
 
-  async function runUndergroundBoxInTab(tabId) {
+  async function runUndergroundBoxInTab(tabId, fullSim) {
     try {
       await chrome.scripting.executeScript({ target: { tabId: tabId }, files: ['box.js'] });
       var results = await chrome.scripting.executeScript({
         target: { tabId: tabId },
-        func: function () {
+        func: function (full) {
           try {
             if (!globalThis.PokeCatchBox || typeof globalThis.PokeCatchBox.undergroundBox !== 'function') {
               return { ok: false, code: 'NOT_READY' };
@@ -1469,18 +1477,19 @@
             if (!raw) return { ok: false, code: 'NO_SAVE' };
             var save = JSON.parse(raw);
             if (!save || !Array.isArray(save.mons)) return { ok: false, code: 'INVALID_SAVE' };
-            var full = PokeCatchBox.pickBox(save);
-            var box = PokeCatchBox.undergroundBox(save);
-            var trimmed = PokeCatchBox.trimToKnown(box, PokeCatchBox.knownIds());
+            var picked = full ? PokeCatchBox.pickBox(save) : PokeCatchBox.undergroundBox(save);
+            var trimmed = PokeCatchBox.trimToKnown(picked, PokeCatchBox.knownIds());
             trimmed.box.game = 'pokecatch';
             return {
-              ok: true, box: trimmed.box, excluded: full.mons.length - trimmed.box.mons.length,
+              ok: true, box: trimmed.box,
+              excluded: full ? 0 : (PokeCatchBox.pickBox(save).mons.length - trimmed.box.mons.length),
               underground: typeof PokeCatchBox.undergroundStatus === 'function' ? PokeCatchBox.undergroundStatus(save) : null
             };
           } catch (e) {
             return { ok: false, message: String((e && e.message) || e) };
           }
-        }
+        },
+        args: [fullSim === true]
       });
       if (!Array.isArray(results) || !results.length) return { ok: false, message: 'NO_RESULT' };
       return results[results.length - 1].result;
@@ -1512,9 +1521,10 @@
     solveRemaining = null;
     els.localResult.hidden = true;
     els.solveLocal.disabled = true;
+    var fullSim = els.ugFullSim ? els.ugFullSim.checked === true : false;
     setLocalStatus('正在读取当前可出战的宝可梦…');
     try {
-      var prepared = await runUndergroundBoxInTab(currentTab.id);
+      var prepared = await runUndergroundBoxInTab(currentTab.id, fullSim);
       if (jobId !== solveJob) return;
       if (!prepared || !prepared.ok) {
         els.solveLocal.disabled = false;
@@ -1527,14 +1537,30 @@
         setLocalStatus('没有可用于地下通道的宝可梦：已出战过地下通道、正在捕捉神兽、寄养 / 糖果工厂等个体已排除。', true);
         return;
       }
-      solveBox.underground = Object.assign({}, solveBox.underground || {}, {
-        extra: Math.max(0, themes.length - 1),
-        slots: themes.length
-      });
+      var ugStatus = prepared.underground || null;
+      if (fullSim) {
+        // Guide-aligned full simulation: keep the Box's own Underground
+        // progress and plan every bay of a fresh full day.
+        var simSlots = solveBox.underground ? Number(solveBox.underground.slots) || 0 : 0;
+        if (!simSlots) {
+          els.solveLocal.disabled = false;
+          setLocalStatus('完整模拟需要存档包含地下通道进度（坑位数量），请先在游戏中开启地下通道。', true);
+          return;
+        }
+        if (themes.length !== simSlots) {
+          els.solveLocal.disabled = false;
+          setLocalStatus('完整模拟按攻略站口径使用全部 ' + simSlots + ' 个坑位：请为每个坑位选择洞窟后再计算。', true);
+          return;
+        }
+      } else {
+        solveBox.underground = Object.assign({}, solveBox.underground || {}, {
+          extra: Math.max(0, themes.length - 1),
+          slots: themes.length
+        });
+        solveRemaining = ugStatus && typeof ugStatus.remaining === 'number' ? ugStatus.remaining : null;
+      }
       resultBox = solveBox;
       var excluded = prepared.excluded || 0;
-      var ugStatus = prepared.underground || null;
-      solveRemaining = ugStatus && typeof ugStatus.remaining === 'number' ? ugStatus.remaining : null;
       var remainText = solveRemaining !== null
         ? '今日地下通道剩余 ' + solveRemaining + ' / ' + ugStatus.maxTrips + ' 趟。'
         : '';
