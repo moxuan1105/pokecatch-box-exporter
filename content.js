@@ -1026,6 +1026,15 @@
     return row;
   }
 
+  const UG_BOOM_NOTE = '本机计算使用 PokeCatch 0.6.401 规则数据；Poke\'Boom 的 Boss 强度与战斗表不同，胜率与推荐队仅供横向参考，请以实战为准。';
+  function appendBoomWarning(panel) {
+    if (!IS_BOOM) return;
+    const warn = document.createElement('p');
+    warn.className = 'pcie-ug-msg err';
+    warn.textContent = UG_BOOM_NOTE;
+    panel.appendChild(warn);
+  }
+
   function setUgPanelMessage(text, isError) {
     const panel = ensureUgPanel();
     panel.innerHTML = '';
@@ -1038,6 +1047,7 @@
     close.addEventListener('click', hideUgPanel);
     head.appendChild(close);
     panel.appendChild(head);
+    appendBoomWarning(panel);
     panel.appendChild(buildUgSettingsRow());
     const p = document.createElement('p');
     p.className = 'pcie-ug-msg' + (isError ? ' err' : '');
@@ -1149,6 +1159,7 @@
     close.addEventListener('click', hideUgPanel);
     head.appendChild(close);
     panel.appendChild(head);
+    appendBoomWarning(panel);
     panel.appendChild(buildUgSettingsRow());
     if (report && report.income && report.easy) {
       const toggle = document.createElement('div');
@@ -1482,6 +1493,7 @@
     close.addEventListener('click', hideUgPanel);
     head.appendChild(close);
     panel.appendChild(head);
+    appendBoomWarning(panel);
     const sub = document.createElement('p');
     sub.className = 'pcie-ug-msg';
     sub.textContent = (targetLabel || label || '') + ' · 共 ' + plans.length + ' 组推荐队';
@@ -2143,11 +2155,15 @@
     close.addEventListener('click', hideUgPanel);
     head.appendChild(close);
     panel.appendChild(head);
+    appendBoomWarning(panel);
     const lines = [];
     plans.forEach((plan, i) => {
+      const rate = plan && plan.selected && typeof plan.selected.rate === 'number' && Number.isFinite(plan.selected.rate)
+        ? plan.selected.rate : null;
+      const rateText = rate !== null ? '（胜率 ' + (rate * 100).toFixed(1) + '%）' : '';
       const members = evtTeamFromOrder(plan.order, challengeSolveBox);
       const title = '方案 ' + (i + 1) + (i === 0 ? '（首选）' : '');
-      const text = '推荐队 · ' + challengeSolveLabel + '\n' + members.join('、');
+      const text = '推荐队 · ' + challengeSolveLabel + rateText + '\n' + members.join('、');
       lines.push(text);
       const row = document.createElement('div');
       row.className = 'pcie-ug-row';
@@ -2155,6 +2171,12 @@
       const b = document.createElement('b');
       b.textContent = title;
       info.appendChild(b);
+      if (rate !== null) {
+        const rateSpan = document.createElement('span');
+        rateSpan.className = 'pcie-ug-rate';
+        rateSpan.textContent = ' 胜率 ' + (rate * 100).toFixed(1) + '%';
+        info.appendChild(rateSpan);
+      }
       info.appendChild(document.createTextNode(' · ' + (members.join('、') || '无可映射成员')));
       const btn = document.createElement('button');
       btn.type = 'button';

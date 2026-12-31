@@ -208,6 +208,14 @@
     }
   }
 
+  // The local solver ships PokeCatch 0.6.401 battle rules; Poke'Boom bosses
+  // have their own balance, so challenge results there are indicative only.
+  function boomTabActive() {
+    return isPokeboomUrl(currentTab && currentTab.url);
+  }
+
+  const BOOM_SOLVER_WARNING = 'Poke\'Boom 提示：本机计算使用 PokeCatch 0.6.401 规则数据，Boss 强度与战斗表和 Poke\'Boom 不同，胜率与推荐队仅供横向参考，请以实战为准。';
+
   function isGameUrl(value) {
     if (!value) return false;
     var url;
@@ -759,6 +767,13 @@
     solveTrips = trips || [];
     els.localResult.textContent = '';
     els.localTrips.textContent = '';
+    if (boomTabActive()) {
+      var boomWarn = document.createElement('p');
+      boomWarn.className = 'hint';
+      boomWarn.style.color = 'var(--danger)';
+      boomWarn.textContent = BOOM_SOLVER_WARNING;
+      els.localResult.appendChild(boomWarn);
+    }
     if (!solveTrips.length) {
       els.localResult.hidden = true;
       setLocalStatus(message || '求解完成，但当前库存没有排出可用队伍。');
@@ -1437,7 +1452,7 @@
     resultBox = currentBox;
     els.localResult.hidden = true;
     els.solveLocal.disabled = true;
-    setLocalStatus('正在启动本机求解器…');
+    setLocalStatus('正在启动本机求解器…' + (boomTabActive() ? '（' + BOOM_SOLVER_WARNING + '）' : ''));
     try {
       await ensureOffscreen();
       if (jobId !== solveJob) return;
@@ -1582,6 +1597,7 @@
         ? '今日地下通道剩余 ' + solveRemaining + ' / ' + ugStatus.maxTrips + ' 趟。'
         : '';
       setLocalStatus('正在启动本机求解器…' + remainText +
+        (boomTabActive() ? '（' + BOOM_SOLVER_WARNING + '）' : '') +
         (excluded ? '已排除 ' + excluded + ' 只已出战地下通道 / 神兽捕捉中等不可用个体。' : ''));
       await ensureOffscreen();
       if (jobId !== solveJob) return;
