@@ -85,6 +85,20 @@ for (const row of boom.POKEDEX) {
   if (!row || !row.stats || !row.types) continue;
   stats[row.id] = { base: row.stats, types: row.types, learn: row.learn || [] };
 }
+// Formes are not separate POKEDEX rows in Boom v0.5.02: the game resolves
+// them through FORMS.LIST (types may change, stats stay at the base
+// species' values). Add them so parseBox accepts box entries with forme ids
+// (Unown letters, Pika'Squette, Castform/Deoxys/Giratina/Kyurem/... formes).
+const byId = new Map(boom.POKEDEX.map(r => [r.id, r]));
+for (const form of (boom.FORMS && boom.FORMS.LIST) || []) {
+  const base = byId.get(form.base);
+  if (!base) continue;
+  stats[form.id] = { base: base.stats, types: form.types || base.types, learn: base.learn || [] };
+}
+const unown = byId.get(201);
+for (let letter = 1; letter <= 26; letter++) {
+  stats[20100 + letter] = { base: unown.stats, types: unown.types, learn: unown.learn || [] };
+}
 const rules = {
   ...pcRules,
   ...meta,
@@ -145,8 +159,7 @@ writeFileSync(join(here, 'boom-win-targets.json'), JSON.stringify(targets));
 const index = {};
 for (const [id, row] of Object.entries(pcIndex)) {
   if (Number.isInteger(Number(id)) && stats[id]) index[id] = row;
-}
-writeFileSync(join(here, 'boom-pokemon-index.json'), JSON.stringify(index));
+}writeFileSync(join(here, 'boom-pokemon-index.json'), JSON.stringify(index));
 
 // ---------- box-rules-boom.json ----------
 const boxRules = JSON.parse(readFileSync(join(pcData, 'box-rules.json'), 'utf8'));

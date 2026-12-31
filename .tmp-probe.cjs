@@ -1,0 +1,10 @@
+const fs = require('fs');
+const boom = require('E:/toolsProject/pokecatch-online-guide/scripts/cache/pokeboom/0.5.02/boom-data.json').namespaces;
+const F = boom.FORMS;
+console.log('FORMS keys:', Object.keys(F));
+console.log('FORMS.LIST len:', (F.LIST || []).length, 'sample:', JSON.stringify((F.LIST || [])[0]).slice(0, 400));
+console.log('FORMS.ids sample:', JSON.stringify(F.ids).slice(0, 200));
+const s = fs.readFileSync('E:/toolsProject/pokecatch-online-guide/scripts/cache/pokeboom/0.5.02/browser-entry.js', 'utf8');
+let i = s.indexOf('id:71301');
+console.log('id:71301 at', i);
+if (i >= 0) console.log(s.slice(Math.max(0, i - 300), i + 200));
