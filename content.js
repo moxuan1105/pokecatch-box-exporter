@@ -635,6 +635,10 @@
   var evtSolveRevision = 0;
   var evtSolveSettings = null;
   var ugPanelEl = null;
+  var ugPanelTitle = '地下通道 · 本机计算';
+  function setUgPanelTitle(title) {
+    ugPanelTitle = String(title || '地下通道 · 本机计算');
+  }
   var UG_THEMES = [
     'flooded', 'volcanic', 'crystal', 'dark', 'ancient', 'galleries',
     'lush', 'industrial', 'frozen', 'ossuary', 'hideout', 'meteor'
@@ -1025,7 +1029,7 @@
     const panel = ensureUgPanel();
     panel.innerHTML = '';
     const head = document.createElement('h3');
-    head.textContent = '地下通道 · 本机计算';
+    head.textContent = ugPanelTitle;
     const close = document.createElement('button');
     close.type = 'button';
     close.textContent = '×';
@@ -1218,6 +1222,7 @@
   }
 
   async function runUgLocalSolve() {
+    setUgPanelTitle('地下通道 · 本机计算');
     const bays = readUgOpenBays().filter(row => row.theme);
     const themes = bays.map(row => row.theme);
     if (!themes.length) {
@@ -1536,9 +1541,12 @@
     return evtCatalogCache;
   }
 
-  function evtTargetFor(info, encounter) {
+  function evtTargetFor(info, encounter, shinyFoe) {
     if (info.tier > 0) return { id: info.bossId, tier: info.tier };
-    return { id: info.bossId, encounter: encounter || 'zone', tier: 0 };
+    const out = { id: info.bossId, encounter: encounter || 'zone', tier: 0 };
+    // Chapter raid validation requires an explicit shiny flag.
+    if (encounter === 'chapterRaid') out.shinyFoe = shinyFoe === true;
+    return out;
   }
 
   // Night phase for simulation runs follows the game clock (20:00-08:00);
@@ -1548,12 +1556,12 @@
     return hour >= 20 || hour < 8;
   }
 
-  function evtLocalRequest(encounter) {
+  function evtLocalRequest(encounter, shinyFoe) {
     return {
       mode: 'elite',
       box: evtSolveBox,
       revision: evtSolveRevision,
-      target: evtTargetFor(evtSolveInfo, encounter),
+      target: evtTargetFor(evtSolveInfo, encounter, shinyFoe),
       quality: (evtSolveSettings && evtSolveSettings.ugQuality) || 'quick',
       night: evtNightNow(),
       context: { simulation: true, eliteTeamCount: 5, eliteRoster: 'own' },
@@ -1561,9 +1569,9 @@
     };
   }
 
-  function evtSendRequest(encounter) {
+  function evtSendRequest(encounter, shinyFoe) {
     const jobId = evtSolveJob;
-    chrome.runtime.sendMessage({ type: 'pcie-solve', id: jobId, request: evtLocalRequest(encounter) }, function (response) {
+    chrome.runtime.sendMessage({ type: 'pcie-solve', id: jobId, request: evtLocalRequest(encounter, shinyFoe) }, function (response) {
       if (jobId !== evtSolveJob || !evtBusy) return;
       const err = chrome.runtime.lastError && chrome.runtime.lastError.message;
       if (!err && response && response.ok === false) err = response.error || '求解器拒绝任务';
@@ -1584,14 +1592,24 @@
     }
     if (msg.type !== 'pcie-solve-result') return;
     const result = msg.result || {};
-    // A plain capture boss may be the zone or the roaming encounter; the
-    // solver rejects the wrong one with INVALID_TARGET, so retry once.
-    if (result.reason === 'INVALID_TARGET' && evtSolveEncounter === 'zone' &&
-      evtSolveInfo && evtSolveInfo.tier === 0) {
-      evtSolveEncounter = 'roam';
-      setUgPanelMessage('当前目标可能是游走首领，换用游走规则重新计算…');
-      evtSendRequest('roam');
-      return;
+    //INVALID_TARGET retry: a plain capture boss may be the zone or the
+    //roaming encounter, and a boss whose species name contains 超级 (Mega)
+    //may be a chapter raid rather than a mega raid. Try the alternatives
+    //in order before giving up.
+    if (result.reason === 'INVALID_TARGET' && evtSolveInfo && evtSolveInfo.tier === 0) {
+      if (evtSolveEncounter === 'zone') {
+        evtSolveEncounter = 'roam';
+        setUgPanelMessage('当前目标可能是游走首领，换用游走规则重新计算…');
+        evtSendRequest('roam');
+        return;
+      }
+      const next = evtSolveEncounterQueue.shift();
+      if (next) {
+        evtSolveEncounter = next.encounter;
+        setUgPanelMessage('当前目标可能是章节团体战首领，换用章节团体战规则重新计算…');
+        evtSendRequest(next.encounter, next.shinyFoe);
+        return;
+      }
     }
     evtBusy = false;
     syncEvtButton();
@@ -1609,11 +1627,17 @@
         setUgPanelMessage('求解完成，但缺少结果映射数据，请重新计算。', true);
       }
     } else {
-      setUgPanelMessage('本机计算失败：' + (UG_ERROR_ZH[result.reason] || result.reason || '未知错误'), true);
+      const reasons = {
+        INVALID_TARGET: '目标不在本机数据范围内：该挑战类型或形态可能尚未收录，请更新扩展后重试。',
+        INVALID_BOX: '导出的库存格式无效，请刷新游戏页后重试。',
+        CANCELLED: '已取消计算。'
+      };
+      setUgPanelMessage('本机计算失败：' + (reasons[result.reason] || result.reason || '未知错误'), true);
     }
   }
 
   async function runEvtLocalSolve() {
+    setUgPanelTitle('神兽挑战 · 本机计算');
     const info = evtBossInfo();
     if (!info) {
       setUgPanelMessage('无法识别当前神兽挑战目标，请重新打开队伍界面后重试。', true);
@@ -1639,6 +1663,13 @@
     evtSolveRevision = Date.now();
     evtSolveEncounter = info.tier > 0 ? '' :
       (info.encounter === 'chroma' || info.encounter === 'mega' ? info.encounter : 'zone');
+    // A species name containing 超级 (Mega) may belong to a chapter raid
+    // boss rather than a mega raid; try chapterRaid (plain, then shiny
+    // variant) when mega fails.
+    evtSolveEncounterQueue = evtSolveEncounter === 'mega'
+      ? [{ encounter: 'chapterRaid', shinyFoe: false }, { encounter: 'chapterRaid', shinyFoe: true }]
+      : [];
+    setUgPanelTitle('神兽挑战 · 本机计算');
     evtBusy = true;
     syncEvtButton();
     setUgPanelMessage('正在本机计算（' + info.title + '）… 可用 ' + box.mons.length + ' 只。');
@@ -1713,6 +1744,7 @@
   var challengeSolveBox = null;
   var challengeSolveLabel = '';
   var challengeSolveSettings = null;
+  var evtSolveEncounterQueue = [];
 
   function challengeParisDay() {
     try {
@@ -1886,6 +1918,7 @@
   }
 
   function openChallengePanel(mode) {
+    setUgPanelTitle(mode === 'bloc' ? '宝可方块首领 · 本机计算' : mode === 'candy' ? '糖果工厂 · 本机计算' : '世界首领 · 本机计算');
     const panel = ensureUgPanel();
     panel.innerHTML = '';
     const head = document.createElement('h3');
@@ -2151,7 +2184,7 @@
         CANCELLED: '已取消计算。'
       };
       setUgPanelMessage('本机计算失败：' +
-        (reasons[result.reason] || UG_ERROR_ZH[result.reason] || result.reason || '未知错误'), true);
+        (reasons[result.reason] || result.reason || '未知错误'), true);
     }
   }
 
