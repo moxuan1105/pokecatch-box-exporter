@@ -293,7 +293,9 @@
       mons: mons,
       team: Array.isArray(game.team) ? game.team.map(String) : [],
       keepDup: game.keepDup && typeof game.keepDup === 'object' ? game.keepDup : {},
-      under: null,
+      // Underground members are stored outside game.mons; carrying them over
+      // keeps the team importer from offering mons that are away.
+      under: game.under && typeof game.under === 'object' ? game.under : null,
       pension: null,
       trades: null,
       link: null
@@ -728,10 +730,26 @@
     });
   }
 
-  function readUgLocalBox() {
+  // Poke'Boom keeps its save in IndexedDB, so the Underground planner reads the
+  // raw game through the boom-box helper and rebuilds a PokeCatch-shaped save
+  // (with under/candy/road/eventTeams) before reusing the shared box helpers.
+  async function readUgSave() {
+    if (IS_BOOM) {
+      if (typeof PokeBoomBox === 'undefined' || !PokeBoomBox.readGame || !PokeBoomBox.buildSave) {
+        throw new Error('扩展存档解析模块未加载，请刷新游戏页后重试。');
+      }
+      const game = await PokeBoomBox.readGame();
+      if (!game) throw new Error('未找到本机存档，请先进入游戏并进入可游玩状态。');
+      return PokeBoomBox.buildSave(game);
+    }
     const cached = readSaveCached();
     const save = cached && cached.save;
     if (!save) throw new Error('未找到本机存档，请先进入游戏并进入可游玩状态。');
+    return save;
+  }
+
+  async function readUgLocalBox() {
+    const save = await readUgSave();
     if (typeof PokeCatchBox === 'undefined' || !PokeCatchBox.pickBox || !PokeCatchBox.undergroundBox) {
       throw new Error('扩展存档解析模块未加载，请刷新游戏页后重试。');
     }
@@ -739,7 +757,7 @@
       const full = PokeCatchBox.pickBox(save);
       const box = PokeCatchBox.undergroundBox(save);
       const trimmed = PokeCatchBox.trimToKnown(box, PokeCatchBox.knownIds());
-      trimmed.box.game = 'pokecatch';
+      trimmed.box.game = IS_BOOM ? 'pokeboom' : 'pokecatch';
       return {
         box: trimmed.box, total: full.mons.length, excluded: full.mons.length - trimmed.box.mons.length,
         underground: typeof PokeCatchBox.undergroundStatus === 'function' ? PokeCatchBox.undergroundStatus(save) : null
@@ -806,16 +824,14 @@
     }
   }
 
-  function readUgBox() {
-    const cached = readSaveCached();
-    const save = cached && cached.save;
-    if (!save) throw new Error('未找到本机存档，请先进入游戏并进入可游玩状态。');
+  async function readUgBox() {
+    const save = await readUgSave();
     if (typeof PokeCatchBox === 'undefined' || !PokeCatchBox.pickBox) {
       throw new Error('扩展存档解析模块未加载，请刷新游戏页后重试。');
     }
     try {
       const picked = PokeCatchBox.trimToKnown(PokeCatchBox.pickBox(save), PokeCatchBox.knownIds());
-      picked.box.game = 'pokecatch';
+      picked.box.game = IS_BOOM ? 'pokeboom' : 'pokecatch';
       return picked.box;
     } catch (e) {
       throw new Error('解析本机存档失败：' + String((e && e.message) || e));
@@ -1113,7 +1129,7 @@
     }
     let prepared;
     try {
-      prepared = readUgLocalBox();
+      prepared = await readUgLocalBox();
     } catch (e) {
       setUgPanelMessage(String((e && e.message) || e), true);
       return;
@@ -1485,7 +1501,7 @@
     }
     let box;
     try {
-      box = readUgBox();
+      box = await readUgBox();
     } catch (e) {
       setUgPanelMessage(String((e && e.message) || e), true);
       return;
@@ -1858,7 +1874,7 @@
     if (challengeBusy) return;
     let box;
     try {
-      box = readUgBox();
+      box = await readUgBox();
     } catch (e) {
       setUgPanelMessage(String((e && e.message) || e), true);
       return;

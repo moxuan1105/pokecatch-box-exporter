@@ -27,6 +27,7 @@
 - **Poke'Boom**（`https://pokeboom-online.club/`）：
   - 支持导出 Box JSON（`pokeboom-box-<时间戳>.json`，格式同为 `pc-box-1`，顶层带 `game: "pokeboom"` 标记来源）与备份完整存档（读取本机 IndexedDB `pokeboom-local-first-v1`），同样可在攻略站「我的 Box」导入；攻略站图鉴暂未收录的特殊形态会被跳过并在面板中提示数量；
   - 支持快速导入队伍、列表快捷 +1、全部 +1；
+  - 支持「本机计算」：地下通道页面按钮、神兽挑战 / 精英、宝可方块首领、糖果工厂、世界首领的本机求解会改读 IndexedDB 存档（`under` / `candy` / `eventTeams` 等结构与 PokeCatch 一致），结果 Box 同样标记 `game: "pokeboom"` 并跳过攻略站未收录形态；
   - 不支持后台推进地图，面板中会有相应提示。
 
 功能入口：
