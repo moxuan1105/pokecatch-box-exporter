@@ -5,6 +5,36 @@ import { openRequest, recommendationReport } from '../pokecatch-online-guide-mai
 import { createBlockComputer } from '../pokecatch-online-guide-main/docs/.vitepress/theme/utils/boxTeam/computeBlock.mjs';
 import { freshDay, conditions } from '../pokecatch-online-guide-main/docs/.vitepress/theme/utils/undergroundBoxPage.mjs';
 
+// The guide's block pool never opens more than 8 slots. Keep the same cap here
+// and let the user pick any supported count up to this computer's cores.
+const MAX_THREADS = 8;
+
+function coreCount() {
+  const cores = Number(typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : 0);
+  return Number.isFinite(cores) && cores >= 1 ? Math.floor(cores) : 4;
+}
+
+function threadLimit() {
+  return Math.max(1, Math.min(MAX_THREADS, coreCount()));
+}
+
+function resolveThreads(value) {
+  const fallback = Math.max(1, Math.min(threadLimit(), Math.floor(coreCount() / 2)));
+  if (value === undefined || value === null || value === '' || value === 'auto') return fallback;
+  const count = Math.floor(Number(value));
+  if (!Number.isFinite(count) || count < 1) return fallback;
+  return Math.max(1, Math.min(threadLimit(), count));
+}
+
+let threads = resolveThreads('auto');
+
+// Real parallel compute workers. A nested worker is a classic (IIFE) bundle so
+// it loads without extra module resolution inside the extension origin.
+function computeSlot() {
+  return new Worker(new URL('./compute-worker.js', import.meta.url));
+}
+
+// In-thread fallback used when nested workers cannot be created.
 function localSlot() {
   const computeBlock = createBlockComputer();
   const { port1, port2 } = new MessageChannel();
@@ -16,8 +46,24 @@ function localSlot() {
   return slot;
 }
 
+function workerFactory() {
+  return computeSlot();
+}
+workerFactory.fallback = localSlot;
+// blockPool.mjs reads workerFactory.limit and workerFactory.device every run.
+// Report a device that fits the requested thread count so poolLimit() returns
+// exactly the selected amount instead of the guide's conservative auto default.
+Object.defineProperty(workerFactory, 'limit', { get() { return threads; } });
+workerFactory.device = {
+  get hardwareConcurrency() { return Math.max(8, threads * 2); },
+  deviceMemory: 16,
+  mobile: false,
+  userAgentData: { mobile: false },
+  connection: { saveData: false }
+};
+
 const solver = createUndergroundSolver({
-  workerFactory: localSlot,
+  workerFactory,
   events: typeof globalThis.addEventListener === 'function' ? globalThis : undefined
 });
 
@@ -45,11 +91,13 @@ function prepare(request) {
 self.onmessage = async ({ data }) => {
   const { id, request } = data;
   try {
+    threads = resolveThreads(request && request.threads);
     const full = prepare(request);
     if (full.status === 'pending') {
       self.postMessage({ id, result: full });
       return;
     }
+    delete full.threads;
     const input = openRequest(full);
     const job = solver.start(input, progress => self.postMessage({ id, progress }));
     const result = await job.result;

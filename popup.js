@@ -18,6 +18,7 @@
   var serverToken = '';
   var solveMode = 'underground';
   var solveEngine = 'local';
+  var solveThreads = 'auto';
   var serverCatalog = null;
   var challengeItems = [];
   var activeJobId = null;
@@ -78,6 +79,8 @@
       serverToken: $('server-token'),
       serverHint: $('server-hint'),
       ugQuality: $('ug-quality'),
+      solveThreads: $('solve-threads'),
+      solveThreadsHint: $('solve-threads-hint'),
       solveLocal: $('solve-local'),
       localStatus: $('local-status'),
       localResult: $('local-result'),
@@ -105,6 +108,7 @@
     if (els.copyLocalAll) els.copyLocalAll.addEventListener('click', copyAllLocalTeams);
     if (els.solveMode) els.solveMode.addEventListener('change', onSolveModeChange);
     if (els.solveEngine) els.solveEngine.addEventListener('change', onSolveEngineChange);
+    if (els.solveThreads) els.solveThreads.addEventListener('change', onSolveThreadsChange);
     if (els.serverUrl) els.serverUrl.addEventListener('change', onServerConfigChange);
     if (els.serverToken) els.serverToken.addEventListener('change', onServerConfigChange);
     if (els.challengeSearch) els.challengeSearch.addEventListener('input', renderChallengeOptions);
@@ -112,6 +116,7 @@
     chrome.runtime.onMessage.addListener(onSolverMessage);
     initLocalSolver();
     initServerConfig();
+    initSolveThreads();
     els.bgRunToggle.addEventListener('change', onBgRunChange);
     if (els.plusOneToggle) els.plusOneToggle.addEventListener('change', onPlusOneChange);
     if (els.plusAllToggle) els.plusAllToggle.addEventListener('change', onPlusAllChange);
@@ -598,8 +603,9 @@
     };
     if (!progress) return '计算中';
     var label = phases[progress.phase] || progress.phase || '计算中';
-    if (progress.done && progress.total) return label + ' ' + progress.done + '/' + progress.total;
-    return label;
+    var threadText = progress.limit ? ' · ' + progress.limit + ' 线程' : '';
+    if (progress.done && progress.total) return label + ' ' + progress.done + '/' + progress.total + threadText;
+    return label + threadText;
   }
 
   async function ensureOffscreen() {
@@ -841,6 +847,82 @@
     serverCatalog = null;
     if (els.serverHint) els.serverHint.textContent = '';
     loadServerCatalog();
+  }
+
+  function solveCoreCount() {
+    var cores = Number(navigator.hardwareConcurrency);
+    return Number.isFinite(cores) && cores >= 1 ? Math.floor(cores) : 4;
+  }
+
+  function solveThreadLimit() {
+    return Math.max(1, Math.min(8, solveCoreCount()));
+  }
+
+  function autoSolveThreads() {
+    return Math.max(1, Math.min(solveThreadLimit(), Math.floor(solveCoreCount() / 2) || 1));
+  }
+
+  function solveThreadValues() {
+    var max = solveThreadLimit();
+    var list = [];
+    [1, 2, 4, 8].forEach(function (n) { if (n <= max) list.push(n); });
+    if (list.indexOf(max) === -1) list.push(max);
+    list.sort(function (a, b) { return a - b; });
+    return list;
+  }
+
+  function updateSolveThreadsHint() {
+    if (!els.solveThreadsHint) return;
+    var active = solveThreads === 'auto' ? autoSolveThreads() : Number(solveThreads);
+    els.solveThreadsHint.classList.remove('warn');
+    els.solveThreadsHint.textContent = '当前电脑检测到 ' + solveCoreCount() + ' 个逻辑核心，最高可选 ' +
+      solveThreadLimit() + ' 线程；当前使用 ' + (active || autoSolveThreads()) + ' 线程。';
+  }
+
+  function renderSolveThreads() {
+    if (!els.solveThreads) return;
+    var values = solveThreadValues();
+    els.solveThreads.textContent = '';
+    var autoOption = document.createElement('option');
+    autoOption.value = 'auto';
+    autoOption.textContent = '自动（' + autoSolveThreads() + ' 线程）';
+    els.solveThreads.appendChild(autoOption);
+    values.forEach(function (n) {
+      var option = document.createElement('option');
+      option.value = String(n);
+      option.textContent = n + ' 线程';
+      els.solveThreads.appendChild(option);
+    });
+    var valid = ['auto'].concat(values.map(String));
+    if (valid.indexOf(String(solveThreads)) === -1) solveThreads = 'auto';
+    els.solveThreads.value = String(solveThreads);
+    updateSolveThreadsHint();
+  }
+
+  async function initSolveThreads() {
+    try {
+      var saved = await chrome.storage.local.get({ solveThreads: 'auto' });
+      if (saved && saved.solveThreads !== undefined && saved.solveThreads !== null) {
+        solveThreads = String(saved.solveThreads);
+      }
+    } catch (e) { /* ignore */ }
+    renderSolveThreads();
+  }
+
+  async function onSolveThreadsChange() {
+    if (!els.solveThreads) return;
+    var next = els.solveThreads.value || 'auto';
+    try {
+      await chrome.storage.local.set({ solveThreads: next });
+      solveThreads = next;
+      updateSolveThreadsHint();
+    } catch (e) {
+      els.solveThreads.value = String(solveThreads);
+      if (els.solveThreadsHint) {
+        els.solveThreadsHint.classList.add('warn');
+        els.solveThreadsHint.textContent = '保存失败：' + describeError(e);
+      }
+    }
   }
 
   function onSolveModeChange() {
@@ -1181,7 +1263,8 @@
           box: solveBox,
           revision: Date.now(),
           themes: themes,
-          quality: (els.ugQuality && els.ugQuality.value) || 'quick'
+          quality: (els.ugQuality && els.ugQuality.value) || 'quick',
+          threads: solveThreads
         }
       }, function (response) {
         if (jobId !== solveJob) return;

@@ -670,7 +670,7 @@
   function readUgSettings() {
     return new Promise(resolve => {
       try {
-        chrome.storage.local.get({ ugServerButton: true, serverUrl: '', serverToken: '', ugQuality: 'quick' }, data => resolve(data || {}));
+        chrome.storage.local.get({ ugServerButton: true, serverUrl: '', serverToken: '', ugQuality: 'quick', solveThreads: 'auto' }, data => resolve(data || {}));
       } catch (e) { resolve({}); }
     });
   }
@@ -754,8 +754,9 @@
   function ugProgressText(progress) {
     if (!progress) return '计算中';
     const label = UG_PHASE_ZH[progress.phase] || progress.phase || '计算中';
-    if (progress.done && progress.total) return label + ' ' + progress.done + '/' + progress.total;
-    return label;
+    const threadText = progress.limit ? ' · ' + progress.limit + ' 线程' : '';
+    if (progress.done && progress.total) return label + ' ' + progress.done + '/' + progress.total + threadText;
+    return label + threadText;
   }
 
   function onUgLocalMessage(msg) {
@@ -1020,7 +1021,8 @@
           box: box,
           revision: Date.now(),
           themes: active,
-          quality: settings.ugQuality || 'quick'
+          quality: settings.ugQuality || 'quick',
+          threads: settings.solveThreads || 'auto'
         }
       }, function (response) {
         if (jobId !== ugSolveJob || !ugBusy) return;

@@ -1,4 +1,5 @@
-// Rebuild solver-worker.js from the guide's production Underground solver.
+// Rebuild solver-worker.js and compute-worker.js from the guide's production
+// Underground solver.
 // Usage: node build-solver.mjs
 // Requires the guide checkout next to this folder (or GUIDE_ROOT=...).
 import { existsSync } from 'node:fs';
@@ -14,11 +15,8 @@ if (!existsSync(esbuildMain)) {
 }
 const { build } = await import(pathToFileURL(esbuildMain).href);
 
-const result = await build({
-  entryPoints: [join(here, 'solver-entry.js')],
-  outfile: join(here, 'solver-worker.js'),
+const shared = {
   bundle: true,
-  format: 'esm',
   platform: 'browser',
   target: ['chrome116'],
   loader: { '.json': 'json' },
@@ -27,6 +25,26 @@ const result = await build({
   legalComments: 'none',
   logLevel: 'info',
   metafile: true
+};
+
+const solver = await build({
+  ...shared,
+  entryPoints: [join(here, 'solver-entry.js')],
+  outfile: join(here, 'solver-worker.js'),
+  format: 'esm'
 });
-const bytes = result.metafile.outputs[Object.keys(result.metafile.outputs)[0]].bytes;
-console.log('solver-worker.js built: ' + (bytes / 1024 / 1024).toFixed(2) + ' MB');
+const compute = await build({
+  ...shared,
+  entryPoints: [join(here, 'compute-entry.js')],
+  outfile: join(here, 'compute-worker.js'),
+  // Classic worker so the solver worker can spawn nested slots directly.
+  format: 'iife'
+});
+
+function report(meta, label) {
+  const key = Object.keys(meta.metafile.outputs)[0];
+  const bytes = meta.metafile.outputs[key].bytes;
+  console.log(label + ' built: ' + (bytes / 1024 / 1024).toFixed(2) + ' MB');
+}
+report(solver, 'solver-worker.js');
+report(compute, 'compute-worker.js');

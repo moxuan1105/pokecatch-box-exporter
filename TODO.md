@@ -46,4 +46,9 @@
 
 - `solver-worker.js` 已同步游戏 `0.6.401` 的 12 个地下洞窟主题与新版波次分支报告（`branches.byWave` / `branches.nodes`）。
 - 页面「本机计算」与弹窗本机计算均已支持 12 个洞窟，并从波次分支报告中按已开启坑位提取行程。
-- 后续攻略站再次更新规则时，同步攻略站仓库后执行 `node build-solver.mjs` 重新生成 `solver-worker.js` 即可。
+- 后续攻略站再次更新规则时，同步攻略站仓库后执行 `node build-solver.mjs` 重新生成 `solver-worker.js` 与 `compute-worker.js` 即可。
+
+## 已同步 · 本机求解器多线程
+
+- `build-solver.mjs` 同时产出 `solver-worker.js`（ESM，求解调度）与 `compute-worker.js`（IIFE，单个并行计算槽），求解器通过嵌套 Worker 真正并行计算，创建失败时回退到线程内模拟槽位。
+- 弹窗底部新增「本机计算线程数」设置（`chrome.storage.local` 键 `solveThreads`），可选自动（逻辑核心数一半）或 1 / 2 / 4 / 8 …（不超过当前电脑逻辑核心数，且求解器最多 8 线程）；弹窗与游戏页「本机计算」按钮均按该设置请求 `threads`。
