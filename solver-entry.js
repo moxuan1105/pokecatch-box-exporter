@@ -19,7 +19,10 @@ function threadLimit() {
 }
 
 function resolveThreads(value) {
-  const fallback = Math.max(1, Math.min(threadLimit(), Math.floor(coreCount() / 2)));
+  // Conservative automatic default: every compute worker loads its own copy
+  // of the solver bundle, so cap auto below the manual maximum to keep the
+  // offscreen process memory in check on large Boxes.
+  const fallback = Math.max(1, Math.min(4, threadLimit(), Math.floor(coreCount() / 2)));
   if (value === undefined || value === null || value === '' || value === 'auto') return fallback;
   const count = Math.floor(Number(value));
   if (!Number.isFinite(count) || count < 1) return fallback;

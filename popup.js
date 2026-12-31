@@ -116,6 +116,7 @@
     if (els.solveEngine) els.solveEngine.addEventListener('change', onSolveEngineChange);
     if (els.solveThreads) els.solveThreads.addEventListener('change', onSolveThreadsChange);
     if (els.ugPlan) els.ugPlan.addEventListener('change', onUgPlanChange);
+    if (els.ugQuality) els.ugQuality.addEventListener('change', onUgQualityChange);
     if (els.serverUrl) els.serverUrl.addEventListener('change', onServerConfigChange);
     if (els.serverToken) els.serverToken.addEventListener('change', onServerConfigChange);
     if (els.challengeSearch) els.challengeSearch.addEventListener('input', renderChallengeOptions);
@@ -124,6 +125,7 @@
     initLocalSolver();
     initServerConfig();
     initSolveThreads();
+    initUgQuality();
     els.bgRunToggle.addEventListener('change', onBgRunChange);
     if (els.plusOneToggle) els.plusOneToggle.addEventListener('change', onPlusOneChange);
     if (els.plusAllToggle) els.plusAllToggle.addEventListener('change', onPlusAllChange);
@@ -902,7 +904,10 @@
   }
 
   function autoSolveThreads() {
-    return Math.max(1, Math.min(solveThreadLimit(), Math.floor(solveCoreCount() / 2) || 1));
+    // Keep the automatic default conservative: each compute worker loads its
+    // own copy of the solver bundle, and too many threads on a big Box can
+    // push the offscreen process out of memory.
+    return Math.max(1, Math.min(4, solveThreadLimit(), Math.floor(solveCoreCount() / 2) || 1));
   }
 
   function solveThreadValues() {
@@ -1005,6 +1010,20 @@
     solvePlan = els.ugPlan.value === 'easy' ? 'easy' : 'income';
     saveServerConfig();
     if (solveReport && els.localResult && !els.localResult.hidden) renderLocalTrips(solveReport);
+  }
+
+  async function initUgQuality() {
+    try {
+      var saved = await chrome.storage.local.get({ ugQuality: 'quick' });
+      var value = ['quick', 'standard', 'deep'].indexOf(saved.ugQuality) !== -1 ? saved.ugQuality : 'quick';
+      if (els.ugQuality) els.ugQuality.value = value;
+    } catch (e) { /* ignore */ }
+  }
+
+  async function onUgQualityChange() {
+    if (!els.ugQuality) return;
+    var value = ['quick', 'standard', 'deep'].indexOf(els.ugQuality.value) !== -1 ? els.ugQuality.value : 'quick';
+    try { await chrome.storage.local.set({ ugQuality: value }); } catch (e) { /* ignore */ }
   }
 
   function renderChallengeOptions() {

@@ -469,6 +469,11 @@
       '.pcie-ug-panel .pcie-ug-plan button{flex:1;min-height:28px;padding:3px 8px;border:1px solid #3b5b80;border-radius:7px;' +
       'background:#1b2b42;color:#cfe3f7;font:inherit;font-size:12px;cursor:pointer;}' +
       '.pcie-ug-panel .pcie-ug-plan button.active{border-color:#ffd875;background:#2a405e;color:#ffd875;font-weight:700;}' +
+      '.pcie-ug-panel .pcie-ug-settings{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0 0 8px;}' +
+      '.pcie-ug-panel .pcie-ug-settings label{display:flex;align-items:center;gap:5px;font-size:12px;color:#b8d4ec;}' +
+      '.pcie-ug-panel .pcie-ug-settings select{min-height:26px;padding:2px 6px;background:#1b2b42;color:#eaf3ff;' +
+      'border:1px solid #3b5b80;border-radius:6px;font:inherit;font-size:12px;}' +
+      '.pcie-ug-panel .pcie-ug-settings .pcie-ug-settings-hint{flex-basis:100%;font-size:11px;color:#8fb3d4;}' +
       '.pcie-ug-panel .pcie-ug-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;margin:6px 0;' +
       'background:#1b2b42;border:1px solid #2e4766;border-radius:8px;}' +
       '.pcie-ug-panel .pcie-ug-row span{overflow-wrap:anywhere;}' +
@@ -599,6 +604,7 @@
   var ugSolveRemaining = null;
   var ugLastResult = null;
   var ugLastBox = null;
+  var ugSettings = { ugQuality: 'quick', ugPlan: 'income' };
   var UG_PHASE_ZH = {
     loading: '加载求解器', starting: '读取条件', profile: '分析库存',
     shortlist: '初筛队伍', plan: '编排行程', edits: '复核招式',
@@ -833,6 +839,62 @@
     ugPanelEl = null;
   }
 
+  function saveUgSettings(patch) {
+    try {
+      chrome.storage.local.set(patch, function () { void chrome.runtime.lastError; });
+    } catch (e) { /* ignore */ }
+  }
+
+  // Shared with the popup via chrome.storage (ugPlan / ugQuality). Changing
+  // the plan re-renders the last result instantly; a new quality applies to
+  // the next calculation because it changes the solve itself.
+  function buildUgSettingsRow() {
+    const row = document.createElement('div');
+    row.className = 'pcie-ug-settings';
+    const planLabel = document.createElement('label');
+    planLabel.appendChild(document.createTextNode('方案偏好'));
+    const planSel = document.createElement('select');
+    [['income', '总收益优先'], ['easy', '省操作优先（更少回访）']].forEach(item => {
+      const opt = document.createElement('option');
+      opt.value = item[0];
+      opt.textContent = item[1];
+      planSel.appendChild(opt);
+    });
+    planSel.value = ugSettings.ugPlan === 'easy' ? 'easy' : 'income';
+    planSel.setAttribute('aria-label', '本机计算方案偏好');
+    planSel.addEventListener('change', () => {
+      ugSettings.ugPlan = planSel.value === 'easy' ? 'easy' : 'income';
+      ugSolvePlan = ugSettings.ugPlan;
+      saveUgSettings({ ugPlan: ugSettings.ugPlan });
+      if (ugLastResult && ugLastBox) showUgResults(ugLastResult, ugLastBox, ugSettings.ugPlan);
+    });
+    planLabel.appendChild(planSel);
+    row.appendChild(planLabel);
+
+    const qualityLabel = document.createElement('label');
+    qualityLabel.appendChild(document.createTextNode('计算档位'));
+    const qualitySel = document.createElement('select');
+    [['quick', '快速'], ['standard', '标准'], ['deep', '深度']].forEach(item => {
+      const opt = document.createElement('option');
+      opt.value = item[0];
+      opt.textContent = item[1];
+      qualitySel.appendChild(opt);
+    });
+    qualitySel.value = ['quick', 'standard', 'deep'].indexOf(ugSettings.ugQuality) !== -1 ? ugSettings.ugQuality : 'quick';
+    qualitySel.setAttribute('aria-label', '本机计算档位');
+    qualitySel.addEventListener('change', () => {
+      ugSettings.ugQuality = ['quick', 'standard', 'deep'].indexOf(qualitySel.value) !== -1 ? qualitySel.value : 'quick';
+      saveUgSettings({ ugQuality: ugSettings.ugQuality });
+      hint.textContent = '计算档位将在下次点击「本机计算」时生效。';
+    });
+    qualityLabel.appendChild(qualitySel);
+    row.appendChild(qualityLabel);
+    const hint = document.createElement('small');
+    hint.className = 'pcie-ug-settings-hint';
+    row.appendChild(hint);
+    return row;
+  }
+
   function setUgPanelMessage(text, isError) {
     const panel = ensureUgPanel();
     panel.innerHTML = '';
@@ -845,6 +907,7 @@
     close.addEventListener('click', hideUgPanel);
     head.appendChild(close);
     panel.appendChild(head);
+    panel.appendChild(buildUgSettingsRow());
     const p = document.createElement('p');
     p.className = 'pcie-ug-msg' + (isError ? ' err' : '');
     p.textContent = text;
@@ -955,6 +1018,7 @@
     close.addEventListener('click', hideUgPanel);
     head.appendChild(close);
     panel.appendChild(head);
+    panel.appendChild(buildUgSettingsRow());
     if (report && report.income && report.easy) {
       const toggle = document.createElement('div');
       toggle.className = 'pcie-ug-plan';
@@ -1149,9 +1213,11 @@
 
   function initUgButtonSetting() {
     try {
-      chrome.storage.local.get({ ugServerButton: true, evtServerButton: true }, items => {
+      chrome.storage.local.get({ ugServerButton: true, evtServerButton: true, ugQuality: 'quick', ugPlan: 'income' }, items => {
         ugBtnEnabled = !(items && items.ugServerButton === false);
         evtBtnEnabled = !(items && items.evtServerButton === false);
+        if (items && ['quick', 'standard', 'deep'].indexOf(items.ugQuality) !== -1) ugSettings.ugQuality = items.ugQuality;
+        if (items && items.ugPlan === 'easy') ugSettings.ugPlan = 'easy';
         ensureUgServerButton();
         ensureEventServerButton();
       });
@@ -1164,6 +1230,13 @@
         if (changes.evtServerButton) {
           evtBtnEnabled = changes.evtServerButton.newValue !== false;
           ensureEventServerButton();
+        }
+        if (changes.ugQuality && ['quick', 'standard', 'deep'].indexOf(changes.ugQuality.newValue) !== -1) {
+          ugSettings.ugQuality = changes.ugQuality.newValue;
+        }
+        if (changes.ugPlan) {
+          ugSettings.ugPlan = changes.ugPlan.newValue === 'easy' ? 'easy' : 'income';
+          ugSolvePlan = ugSettings.ugPlan;
         }
       });
     } catch (e) { /* ignore */ }

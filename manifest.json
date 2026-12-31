@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "PokeCatch Box 导出",
   "short_name": "PC Box 导出",
-  "version": "1.14.0",
+  "version": "1.14.1",
   "description": "导出 PokeCatch Box、按当前 Box 在攻略站生成地下阵容、快速导入队伍、一键关闭所有循环、被遮挡/后台继续推进地图，并独立控制列表快捷 +1 与一键「全部 +1」（PokeCatch 与 Poke'Boom）。",
   "permissions": ["activeTab", "scripting", "storage", "offscreen"],
   "background": {
