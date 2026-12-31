@@ -9,13 +9,14 @@
   // files stay importable by the guide's "My Box" importer.
   // Also runs inside the user's game tab as a bookmark. Keep it self-contained.
   // A game save never leaves that tab when using the bookmark.
-  function pickBox(s) {
+  function pickBox(s, accept) {
     var mons = [], factoryIndices = [], indices = new Map();
     var run = s.candy && s.candy.run;
     var stats = ['atk', 'spa', 'def', 'spd', 'spe'];
     function add(m, source) {
       // Loan copies in an expedition never become owned when it returns.
       if (m.lent) return;
+      if (accept && !accept(m, source)) return;
       if (source === 'box' && m.uid != null) indices.set(m.uid, mons.length);
       if (source === 'box' && run && m.uid != null && run.mons.some(entry => entry.src === m.uid)) factoryIndices.push(mons.length);
       var reg = m.reg === 'kanto2' ? 'johto' : m.reg || 'kanto';
@@ -80,6 +81,7 @@
       slots: Math.max(1 + (under.extra || 0), under.slots ? under.slots.length : 0),
       best: under.best || 0
     };
+    if (underground && under.top !== undefined) underground.top = under.top;
     if (underground) {
       var own = team => Array.isArray(team) ? team.filter(uid => indices.has(uid)).map(uid => indices.get(uid)) : [];
       var road = own(s.road);
@@ -145,6 +147,83 @@
     if (eliteProgress) box.eliteProgress = eliteProgress;
     if (underground) box.underground = underground;
     if (run) box.factoryIndices = factoryIndices;
+    return box;
+  }
+
+  // Members a new Underground expedition cannot use right now:
+  //  - already away in an Underground bay (slot.team / slot.mons)
+  //  - already dispatched to the Underground today (under.used), even if back
+  //  - currently in a Legendary / Raid capture team (adv.event / adv.zone)
+  // The game resets under.used lazily on the first underground action of its
+  // Europe/Paris day, so only trust it while under.day is already today.
+  function parisDayKey() {
+    try {
+      var parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit'
+      }).formatToParts(new Date());
+      var out = {};
+      parts.forEach(function (part) { out[part.type] = part.value; });
+      return out.year + '-' + out.month + '-' + out.day;
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function undergroundBusy(s) {
+    var busy = new Set();
+    function add(uid) { if (uid != null) busy.add(String(uid)); }
+    function addTeam(team) { if (Array.isArray(team)) team.forEach(add); }
+    var under = s.under && typeof s.under === 'object' ? s.under : {};
+    var slots = Array.isArray(under.slots) ? under.slots : [];
+    slots.forEach(function (slot) {
+      if (!slot || typeof slot !== 'object') return;
+      addTeam(slot.team);
+      if (Array.isArray(slot.mons)) slot.mons.forEach(function (m) { if (m) add(m.uid); });
+    });
+    var used = under.used && typeof under.used === 'object' ? under.used : {};
+    if (under.day && under.day === parisDayKey()) {
+      Object.keys(used).forEach(function (uid) { if (used[uid]) add(uid); });
+    }
+    var teams = s.eventTeams && typeof s.eventTeams === 'object' ? s.eventTeams : {};
+    var adv = s.adv && typeof s.adv === 'object' ? s.adv : {};
+    var event = adv.event && typeof adv.event === 'object' ? adv.event : null;
+    var zone = adv.zone && typeof adv.zone === 'object' ? adv.zone : null;
+    if (event) {
+      if (event.raid && event.reg != null) {
+        addTeam(teams['raid:' + event.reg]);
+        addTeam(teams['fete15:' + event.reg]);
+      }
+      if (event.id != null) addTeam(teams[String(event.id)]);
+      addTeam(s.road);
+    }
+    if (zone) {
+      if (zone.id != null) addTeam(teams['zone:' + zone.id]);
+      addTeam(zone.team);
+      addTeam(s.road);
+    }
+    return busy;
+  }
+
+  // Box with only the members that can depart for a new Underground
+  // expedition from the current save: still in the boxes (not away in an
+  // Underground bay or the Pension), not dispatched today, not in a Legendary
+  // capture team and not in a Candy Factory run.
+  function undergroundBox(s) {
+    var busy = undergroundBusy(s);
+    var run = s.candy && s.candy.run;
+    var factory = new Set();
+    if (run && Array.isArray(run.mons)) {
+      run.mons.forEach(function (entry) { if (entry && entry.src != null) factory.add(String(entry.src)); });
+    }
+    var box = pickBox(s, function (m, source) {
+      if (source !== 'box') return false;
+      if (m.uid == null) return true;
+      var uid = String(m.uid);
+      return !busy.has(uid) && !factory.has(uid);
+    });
+    // Local solving only needs the usable roster and progress; assignments can
+    // reference excluded members or slots that no longer match.
+    if (box.underground) delete box.underground.assignments;
     return box;
   }
 
@@ -229,6 +308,7 @@
     SAVE_KEY: SAVE_KEY,
     BOX_FORMAT: BOX_FORMAT,
     pickBox: pickBox,
+    undergroundBox: undergroundBox,
     summarize: summarize,
     knownIds: knownIds,
     trimToKnown: trimToKnown

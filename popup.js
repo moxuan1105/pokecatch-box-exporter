@@ -17,7 +17,7 @@
   var serverUrl = defaultServerUrl;
   var serverToken = '';
   var solveMode = 'underground';
-  var solveEngine = 'server';
+  var solveEngine = 'local';
   var serverCatalog = null;
   var challengeItems = [];
   var activeJobId = null;
@@ -30,6 +30,7 @@
   CAVES.forEach(function (row) { caveName[row[0]] = row[1]; });
   var solveJob = 0;
   var solveTrips = [];
+  var resultBox = null;
   var localNameById = null;
 
   document.addEventListener('DOMContentLoaded', init);
@@ -129,7 +130,7 @@
       ugServerButtonEnabled = saved.ugServerButton !== false;
     } catch (e) { /* ignore */ }
     if (els.ugServerBtnToggle) els.ugServerBtnToggle.checked = ugServerButtonEnabled;
-    if (els.ugServerBtnHint) els.ugServerBtnHint.textContent = ugServerButtonEnabled ? '已开启：地下通道标题栏显示「服务端计算」按钮。' : '已关闭：地下通道不显示该按钮。';
+    if (els.ugServerBtnHint) els.ugServerBtnHint.textContent = ugServerButtonEnabled ? '已开启：地下通道标题栏显示「本机计算」按钮。' : '已关闭：地下通道不显示该按钮。';
   }
 
   async function initEvtServerButton() {
@@ -150,7 +151,7 @@
   async function onUgServerButtonChange() {
     ugServerButtonEnabled = !!(els.ugServerBtnToggle && els.ugServerBtnToggle.checked);
     try { await chrome.storage.local.set({ ugServerButton: ugServerButtonEnabled }); } catch (e) { /* ignore */ }
-    if (els.ugServerBtnHint) els.ugServerBtnHint.textContent = ugServerButtonEnabled ? '已开启：地下通道标题栏显示「服务端计算」按钮。' : '已关闭：地下通道不显示该按钮。';
+    if (els.ugServerBtnHint) els.ugServerBtnHint.textContent = ugServerButtonEnabled ? '已开启：地下通道标题栏显示「本机计算」按钮。' : '已关闭：地下通道不显示该按钮。';
   }
 
   function showOnly(name) {
@@ -248,6 +249,7 @@
 
   async function refresh() {
     currentBox = null;
+    resultBox = null;
     skippedMons = 0;
     clearStatus();
     showOnly('loading');
@@ -341,6 +343,7 @@
 
   function renderBox(box) {
     var s = PokeCatchBox.summarize(box);
+    if (solveMode === 'underground' && els.caveSelects && els.caveSelects.length) initLocalSolver();
     els.statTotal.textContent = s.total.toLocaleString('en-US');
     els.statShiny.textContent = s.shiny.toLocaleString('en-US');
     els.statUnder.textContent = s.inUnderground.toLocaleString('en-US');
@@ -562,6 +565,7 @@
       if (Number.isFinite(id) && !localNameById[id]) localNameById[id] = name;
     });
     var defaults = ['flooded', 'volcanic', 'crystal', 'dark'];
+    var slots = currentBox && currentBox.underground ? Number(currentBox.underground.slots) || 0 : 4;
     els.caveSelects.forEach(function (select, i) {
       if (!select) return;
       select.textContent = '';
@@ -575,7 +579,7 @@
         option.textContent = cave[1];
         select.appendChild(option);
       });
-      select.value = defaults[i];
+      select.value = i < slots ? defaults[i] : '';
     });
   }
 
@@ -612,9 +616,10 @@
   }
 
   function tripMembers(trip) {
+    var box = resultBox || currentBox;
     return (trip.order || []).map(function (key) {
       var index = Number(String(key).split(':')[1]);
-      var mon = currentBox && currentBox.mons && currentBox.mons[index];
+      var mon = box && box.mons && box.mons[index];
       if (!mon) return null;
       return { id: mon.id, name: localNameById[mon.id] || ('#' + mon.id), shiny: !!mon.shiny };
     }).filter(Boolean);
@@ -695,7 +700,8 @@
     renderSolveResults(trips.map(function (trip, i) {
       return {
         order: trip.order,
-        title: '第 ' + (i + 1) + ' 趟 · ' + (caveName[trip.theme] || trip.theme || '地下')
+        title: '第 ' + (i + 1) + ' 趟 · ' + (caveName[trip.theme] || trip.theme || '地下') +
+          (trip.fromFloor ? ' · F' + trip.fromFloor : '')
       };
     }), null);
     if (trips.length) setLocalStatus('本机计算完成，共 ' + trips.length + ' 趟。');
@@ -744,7 +750,7 @@
         serverUrl: serverUrl,
         serverToken: serverToken,
         solveMode: solveMode,
-        solveEngine: solveEngine
+        solveEngineV2: solveEngine
       });
     } catch (e) { /* ignore */ }
   }
@@ -755,11 +761,11 @@
 
   async function initServerConfig() {
     try {
-      var saved = await chrome.storage.local.get(['serverUrl', 'serverToken', 'solveMode', 'solveEngine']);
+      var saved = await chrome.storage.local.get(['serverUrl', 'serverToken', 'solveMode', 'solveEngineV2']);
       if (saved.serverUrl) serverUrl = normalizeServerBase(saved.serverUrl) || defaultServerUrl;
       if (typeof saved.serverToken === 'string') serverToken = saved.serverToken;
       if (saved.solveMode) solveMode = saved.solveMode;
-      if (saved.solveEngine) solveEngine = saved.solveEngine;
+      if (saved.solveEngineV2) solveEngine = saved.solveEngineV2;
     } catch (e) { /* ignore */ }
     if (els.serverUrl) els.serverUrl.value = serverUrl;
     if (els.serverToken) els.serverToken.value = serverToken;
@@ -793,6 +799,7 @@
     if (!isUnderground && els.solveEngine && els.solveEngine.value === 'local') {
       els.solveEngine.value = 'server';
     }
+    if (isUnderground && els.caveSelects && els.caveSelects.length) initLocalSolver();
     solveEngine = els.solveEngine ? els.solveEngine.value : 'server';
     if (els.challengeSearch) els.challengeSearch.value = '';
     renderChallengeOptions();
@@ -963,6 +970,7 @@
     }
     var token = ++solveJob;
     solveTrips = [];
+    resultBox = currentBox;
     els.localResult.hidden = true;
     els.solveLocal.disabled = true;
     setLocalStatus(solveMode === 'underground' ? '正在提交服务端求解…' : '正在提交「' + chosen.label + '」服务端求解…');
@@ -1032,43 +1040,109 @@
     else startLocalSolve();
   }
 
+  async function runUndergroundBoxInTab(tabId) {
+    try {
+      await chrome.scripting.executeScript({ target: { tabId: tabId }, files: ['box.js'] });
+      var results = await chrome.scripting.executeScript({
+        target: { tabId: tabId },
+        func: function () {
+          try {
+            if (!globalThis.PokeCatchBox || typeof globalThis.PokeCatchBox.undergroundBox !== 'function') {
+              return { ok: false, code: 'NOT_READY' };
+            }
+            var raw = localStorage.getItem(PokeCatchBox.SAVE_KEY);
+            if (!raw) return { ok: false, code: 'NO_SAVE' };
+            var save = JSON.parse(raw);
+            if (!save || !Array.isArray(save.mons)) return { ok: false, code: 'INVALID_SAVE' };
+            var full = PokeCatchBox.pickBox(save);
+            var box = PokeCatchBox.undergroundBox(save);
+            var trimmed = PokeCatchBox.trimToKnown(box, PokeCatchBox.knownIds());
+            trimmed.box.game = 'pokecatch';
+            return { ok: true, box: trimmed.box, excluded: full.mons.length - trimmed.box.mons.length };
+          } catch (e) {
+            return { ok: false, message: String((e && e.message) || e) };
+          }
+        }
+      });
+      if (!Array.isArray(results) || !results.length) return { ok: false, message: 'NO_RESULT' };
+      return results[results.length - 1].result;
+    } catch (e) {
+      return { ok: false, message: describeError(e) };
+    }
+  }
+
   async function startLocalSolve() {
     if (!currentBox) return;
-    var themes = els.caveSelects.map(function (select) { return select ? select.value : ''; });
-    if (themes.some(function (t) { return !t; }) || new Set(themes).size !== themes.length) {
-      setLocalStatus('请为四个坑位选择不同的洞窟。', true);
+    var selected = els.caveSelects.map(function (select) { return select ? select.value : ''; }).filter(Boolean);
+    if (!selected.length) {
+      setLocalStatus('请至少选择一个已开启的坑位。', true);
+      return;
+    }
+    if (new Set(selected).size !== selected.length) {
+      setLocalStatus('坑位洞窟不能重复。', true);
       return;
     }
     var legacyThemes = ['flooded', 'volcanic', 'crystal', 'dark', 'ancient', 'galleries'];
-    if (themes.some(function (t) { return legacyThemes.indexOf(t) === -1; })) {
+    var skipped = selected.filter(function (t) { return legacyThemes.indexOf(t) === -1; });
+    var themes = selected.filter(function (t) { return legacyThemes.indexOf(t) !== -1; });
+    if (!themes.length) {
       setLocalStatus('本机求解器仅支持旧版 6 个洞窟，新主题（繁茂 / 工业 / 冰封 / 骸骨 / 巢穴 / 陨石）请改用服务端计算。', true);
       return;
     }
-    solveJob++;
+    if (!currentTab || typeof currentTab.id !== 'number') {
+      setLocalStatus('无法读取当前游戏页，请重新打开弹窗后重试。', true);
+      return;
+    }
+    var jobId = ++solveJob;
     solveTrips = [];
     els.localResult.hidden = true;
     els.solveLocal.disabled = true;
-    setLocalStatus('正在启动本机求解器…');
+    setLocalStatus('正在读取当前可出战的宝可梦…');
     try {
+      var prepared = await runUndergroundBoxInTab(currentTab.id);
+      if (jobId !== solveJob) return;
+      if (!prepared || !prepared.ok) {
+        els.solveLocal.disabled = false;
+        setLocalStatus('读取当前可用宝可梦失败：' + describeError(prepared && (prepared.message || prepared.code || '未知错误')), true);
+        return;
+      }
+      var solveBox = prepared.box;
+      if (!solveBox || !solveBox.mons || !solveBox.mons.length) {
+        els.solveLocal.disabled = false;
+        setLocalStatus('没有可用于地下通道的宝可梦：已出战过地下通道、正在捕捉神兽、寄养 / 糖果工厂等个体已排除。', true);
+        return;
+      }
+      solveBox.underground = Object.assign({}, solveBox.underground || {}, {
+        extra: Math.max(0, themes.length - 1),
+        slots: themes.length
+      });
+      resultBox = solveBox;
+      var excluded = prepared.excluded || 0;
+      setLocalStatus('正在启动本机求解器…' +
+        (excluded ? '已排除 ' + excluded + ' 只已出战地下通道 / 神兽捕捉中等不可用个体。' : '') +
+        (skipped.length ? ' 已跳过暂不支持的洞窟：' + skipped.map(function (t) { return caveName[t] || t; }).join('、') + '。' : ''));
       await ensureOffscreen();
+      if (jobId !== solveJob) return;
       chrome.runtime.sendMessage({
         type: 'pcie-solve',
-        id: solveJob,
+        id: jobId,
         request: {
-          box: currentBox,
+          box: solveBox,
           revision: Date.now(),
           themes: themes,
           quality: (els.ugQuality && els.ugQuality.value) || 'quick'
         }
       }, function () {
-        if (chrome.runtime.lastError) {
+        if (chrome.runtime.lastError && jobId === solveJob) {
           els.solveLocal.disabled = false;
           setLocalStatus('无法连接计算进程：' + chrome.runtime.lastError.message, true);
         }
       });
     } catch (e) {
-      els.solveLocal.disabled = false;
-      setLocalStatus('启动失败：' + describeError(e), true);
+      if (jobId === solveJob) {
+        els.solveLocal.disabled = false;
+        setLocalStatus('启动失败：' + describeError(e), true);
+      }
     }
   }
 

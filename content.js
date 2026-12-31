@@ -587,6 +587,24 @@
 
   var ugBtnEnabled = true;
   var ugBusy = false;
+  var ugSolveSeq = 0;
+  var ugSolveJob = '';
+  var ugSolveBox = null;
+  var UG_LOCAL_CAVES = ['flooded', 'volcanic', 'crystal', 'dark', 'ancient', 'galleries'];
+  var UG_PHASE_ZH = {
+    loading: '加载求解器', starting: '读取条件', profile: '分析库存',
+    shortlist: '初筛队伍', plan: '编排行程', edits: '复核招式',
+    screen: '筛选方案', verify: '复测样本', finalize: '汇总结果'
+  };
+  var UG_ERROR_ZH = {
+    INSUFFICIENT_STOCK: '可用成员不足，无法排满行程。',
+    NO_LEGAL_TEAM: '可用成员无法组成合法的三人队。',
+    MISSING_CONTEXT: '存档缺少地区连接或坑位信息，无法计算。',
+    INVALID_TARGET: '洞窟或坑位条件无效，请刷新地下通道页面后重试。',
+    INVALID_BOX: '导出的可用库存格式无效，请刷新游戏页后重试。',
+    RULE_MISMATCH: '本机求解器规则与 Box 数据版本不一致。',
+    CANCELLED: '已取消计算。'
+  };
   var evtBtnEnabled = true;
   var evtBusy = false;
   var evtCatalogCache = null;
@@ -687,6 +705,72 @@
     });
   }
 
+  function readUgLocalBox() {
+    const cached = readSaveCached();
+    const save = cached && cached.save;
+    if (!save) throw new Error('未找到本机存档，请先进入游戏并进入可游玩状态。');
+    if (typeof PokeCatchBox === 'undefined' || !PokeCatchBox.pickBox || !PokeCatchBox.undergroundBox) {
+      throw new Error('扩展存档解析模块未加载，请刷新游戏页后重试。');
+    }
+    try {
+      const full = PokeCatchBox.pickBox(save);
+      const box = PokeCatchBox.undergroundBox(save);
+      const trimmed = PokeCatchBox.trimToKnown(box, PokeCatchBox.knownIds());
+      trimmed.box.game = 'pokecatch';
+      return { box: trimmed.box, total: full.mons.length, excluded: full.mons.length - trimmed.box.mons.length };
+    } catch (e) {
+      throw new Error('解析本机存档失败：' + String((e && e.message) || e));
+    }
+  }
+
+  function ensureLocalSolver() {
+    return new Promise(function (resolve, reject) {
+      try {
+        chrome.runtime.sendMessage({ type: 'pcie-ensure-offscreen' }, function (response) {
+          if (chrome.runtime.lastError) {
+            reject(new Error(chrome.runtime.lastError.message || '扩展后台不可用，请刷新游戏页后重试'));
+            return;
+          }
+          if (!response || !response.ok) {
+            reject(new Error((response && response.error) || '无法启动本机求解器'));
+            return;
+          }
+          resolve();
+        });
+      } catch (e) {
+        reject(e);
+      }
+    });
+  }
+
+  function ugProgressText(progress) {
+    if (!progress) return '计算中';
+    const label = UG_PHASE_ZH[progress.phase] || progress.phase || '计算中';
+    if (progress.done && progress.total) return label + ' ' + progress.done + '/' + progress.total;
+    return label;
+  }
+
+  function onUgLocalMessage(msg) {
+    if (!msg || msg.id !== ugSolveJob || !ugBusy) return;
+    if (msg.type === 'pcie-solve-progress') {
+      setUgPanelMessage('本机计算中：' + ugProgressText(msg.progress) + '…');
+      return;
+    }
+    if (msg.type !== 'pcie-solve-result') return;
+    ugBusy = false;
+    syncUgButton();
+    const result = msg.result || {};
+    if (result.status === 'complete' || result.status === 'partial') {
+      const box = ugSolveBox;
+      ugSolveBox = null;
+      if (box) showUgResults(result, box);
+      else setUgPanelMessage('求解完成，但缺少结果映射数据，请重新计算。', true);
+    } else {
+      ugSolveBox = null;
+      setUgPanelMessage('本机计算失败：' + (UG_ERROR_ZH[result.reason] || result.reason || '未知错误'), true);
+    }
+  }
+
   function readUgBox() {
     const cached = readSaveCached();
     const save = cached && cached.save;
@@ -733,7 +817,7 @@
     const panel = ensureUgPanel();
     panel.innerHTML = '';
     const head = document.createElement('h3');
-    head.textContent = '地下通道 · 服务端计算';
+    head.textContent = '地下通道 · 本机计算';
     const close = document.createElement('button');
     close.type = 'button';
     close.textContent = '×';
@@ -771,7 +855,7 @@
     const panel = ensureUgPanel();
     panel.innerHTML = '';
     const head = document.createElement('h3');
-    head.textContent = '地下通道 · 服务端推荐（' + trips.length + ' 趟）';
+    head.textContent = '地下通道 · 本机推荐（' + trips.length + ' 趟）';
     const close = document.createElement('button');
     close.type = 'button';
     close.textContent = '×';
@@ -791,7 +875,8 @@
         const name = names[mon.id] || (byId[mon.id] && byId[mon.id].name) || ('#' + mon.id);
         return name + (mon.shiny ? '★' : '');
       }).filter(Boolean);
-      const title = '第 ' + (i + 1) + ' 趟 · ' + (UG_CAVE_ZH[trip.theme] || trip.theme || '地下');
+      const title = '第 ' + (i + 1) + ' 趟 · ' + (UG_CAVE_ZH[trip.theme] || trip.theme || '地下') +
+        (trip.fromFloor ? ' · F' + trip.fromFloor : '');
       const text = '推荐队 · ' + title + '\n' + members.join('、');
       lines.push(text);
       const row = document.createElement('div');
@@ -824,78 +909,85 @@
     panel.appendChild(all);
   }
 
-  async function runUgServerSolve() {
-    const settings = await readUgSettings();
-    const base = ugNormalizeBase(settings.serverUrl);
-    const token = String(settings.serverToken || '').trim();
-    if (!base || !token) {
-      setUgPanelMessage('请先在插件弹窗中填写服务端地址与 API 令牌。', true);
+  async function runUgLocalSolve() {
+    const bays = readUgOpenBays().filter(row => row.theme);
+    const themes = bays.map(row => row.theme);
+    if (!themes.length) {
+      setUgPanelMessage('未找到已开启的探险位置，请先为洞窟位置选择洞窟。', true);
       return;
     }
-    const bays = readUgOpenBays();
-    const themes = bays.map(row => row.theme).filter(Boolean);
-    const starts = Array.from(new Set(bays.map(row => row.from).filter(n => n > 0)));
-    if (!themes.length || new Set(themes).size !== themes.length) {
-      setUgPanelMessage('无法读取当前已开启探险位置的洞窟，请刷新游戏页后重试。', true);
+    if (new Set(themes).size !== themes.length) {
+      setUgPanelMessage('当前已开启的探险位置存在重复洞窟，无法计算，请检查后重试。', true);
       return;
     }
-    let box;
+    const supported = bays.filter(row => UG_LOCAL_CAVES.indexOf(row.theme) !== -1);
+    const skipped = bays.filter(row => UG_LOCAL_CAVES.indexOf(row.theme) === -1).map(row => row.theme);
+    if (!supported.length) {
+      setUgPanelMessage('本机求解器暂不支持当前洞窟（' + skipped.map(t => UG_CAVE_ZH[t] || t).join('、') + '），目前仅支持旧版 6 个洞窟。', true);
+      return;
+    }
+    let prepared;
     try {
-      box = readUgBox();
+      prepared = readUgLocalBox();
     } catch (e) {
       setUgPanelMessage(String((e && e.message) || e), true);
       return;
     }
+    const box = prepared.box;
+    if (!box.mons || !box.mons.length) {
+      setUgPanelMessage('没有可用于地下通道的宝可梦：已出战过地下通道、正在捕捉神兽、寄养 / 糖果工厂等个体已排除。', true);
+      return;
+    }
+    const active = supported.map(row => row.theme);
+    box.underground = Object.assign({}, box.underground || {}, {
+      extra: Math.max(0, active.length - 1),
+      slots: active.length
+    });
+    const settings = await readUgSettings();
+    const jobId = 'ug-page-' + (++ugSolveSeq);
+    ugSolveJob = jobId;
+    ugSolveBox = box;
     ugBusy = true;
     syncUgButton();
-    setUgPanelMessage('正在提交服务端计算（' + themes.length + ' 个已开启位置：' + themes.map(t => UG_CAVE_ZH[t] || t).join('、') + '）…');
+    setUgPanelMessage(
+      '正在本机计算（' + active.length + ' 个位置：' + active.map(t => UG_CAVE_ZH[t] || t).join('、') + '）… ' +
+      '可用 ' + box.mons.length + ' 只，已排除 ' + prepared.excluded + ' 只已出战地下通道 / 神兽捕捉中等不可用个体。' +
+      (skipped.length ? ' 已跳过暂不支持的洞窟：' + skipped.map(t => UG_CAVE_ZH[t] || t).join('、') + '。' : '')
+    );
     try {
-      const headers = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token };
-      const rulesRes = await ugServerFetch(new URL('rules', base).href, { headers: headers });
-      if (!rulesRes.ok) throw new Error(rulesRes.status === 401 ? '服务端令牌无效，请在插件弹窗更新令牌。' : ('读取服务端规则失败：HTTP ' + rulesRes.status));
-      const rules = rulesRes.data || {};
-      const body = {
-        mode: 'underground',
-        box: box,
-        target: { themes: themes, slots: themes.length, ...(starts.length ? { starts: starts } : {}) },
-        quality: settings.ugQuality || 'quick',
-        gameVersion: rules.gameVersion,
-        build: rules.build
-      };
-      let res = await ugServerFetch(new URL('plan', base).href, { method: 'POST', headers: headers, body: JSON.stringify(body) });
-      let data = res.data || {};
-      if (!res.ok) {
-        const errText = { 401: '服务端令牌无效，请在插件弹窗更新令牌。', 409: '游戏 / 规则版本不一致，请更新服务端规则。', 503: '服务端繁忙，请稍后重试。' };
-        throw new Error(errText[res.status] || data.message || ('服务端返回 ' + res.status));
-      }
-      let report = data.report || null;
-      if (!report && data.jobId) {
-        const deadline = Date.now() + 180000;
-        while (!report && Date.now() < deadline) {
-          await sleep(1000);
-          const poll = await ugServerFetch(new URL(data.pollUrl || ('jobs/' + data.jobId), base).href, { headers: headers });
-          const job = poll.data || {};
-          if (!poll.ok) throw new Error('查询任务失败：HTTP ' + poll.status);
-          if (job.status === 'complete' || job.status === 'partial') report = job.report;
-          else if (job.status === 'failed' || job.status === 'cancelled') {
-            throw new Error(job.error === 'RULES_MISMATCH' ? '服务端规则版本不一致。' : ('服务端计算失败：' + (job.error || '未知错误')));
-          }
+      await ensureLocalSolver();
+      if (jobId !== ugSolveJob) return;
+      chrome.runtime.sendMessage({
+        type: 'pcie-solve',
+        id: jobId,
+        request: {
+          box: box,
+          revision: Date.now(),
+          themes: active,
+          quality: settings.ugQuality || 'quick'
         }
-        if (!report) throw new Error('服务端计算超时，请稍后重试。');
-      }
-      showUgResults(report, box);
+      }, function () {
+        if (chrome.runtime.lastError && jobId === ugSolveJob && ugBusy) {
+          ugBusy = false;
+          ugSolveBox = null;
+          syncUgButton();
+          setUgPanelMessage('无法连接本机计算进程：' + chrome.runtime.lastError.message, true);
+        }
+      });
     } catch (e) {
-      setUgPanelMessage('服务端计算失败：' + String((e && e.message) || e), true);
-    } finally {
-      ugBusy = false;
-      syncUgButton();
+      if (jobId === ugSolveJob) {
+        ugBusy = false;
+        ugSolveBox = null;
+        syncUgButton();
+        setUgPanelMessage('启动本机计算失败：' + String((e && e.message) || e), true);
+      }
     }
   }
 
   function syncUgButton() {
     const btn = document.getElementById('pcie-ug-server-btn');
     if (btn) {
-      btn.textContent = ugBusy ? '计算中…' : '服务端计算';
+      btn.textContent = ugBusy ? '计算中…' : '本机计算';
       btn.classList.toggle('busy', ugBusy);
       btn.disabled = ugBusy;
     }
@@ -918,13 +1010,13 @@
     btn.id = 'pcie-ug-server-btn';
     btn.type = 'button';
     btn.className = 'btn small gold pcie-ug-solve-btn pcie-import-btn';
-    btn.textContent = ugBusy ? '计算中…' : '服务端计算';
-    btn.title = '按当前已开启的探险位置与洞窟，请求服务端计算推荐队伍';
+    btn.textContent = ugBusy ? '计算中…' : '本机计算';
+    btn.title = '按当前已开启的探险位置与洞窟在本机计算推荐队伍（不会上传存档；排除已出战过地下通道与正在捕捉神兽的宝可梦）';
     btn.addEventListener('pointerdown', event => event.stopPropagation());
     btn.addEventListener('click', event => {
       event.preventDefault();
       event.stopPropagation();
-      if (!ugBusy) runUgServerSolve();
+      if (!ugBusy) runUgLocalSolve();
     });
     const sum = head.querySelector('.map-sum');
     if (sum && sum.parentElement === head) head.insertBefore(btn, sum);
@@ -2556,6 +2648,7 @@
     syncUi();
     initPlusOneSetting();
     initUgButtonSetting();
+    try { chrome.runtime.onMessage.addListener(onUgLocalMessage); } catch (e) { /* ignore */ }
     setInterval(syncUi, 250);
   }
 

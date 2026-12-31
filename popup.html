@@ -52,8 +52,8 @@
       <p class="hint">「按当前 Box 生成地下阵容」会把当前 Box 写入攻略站的本机存储、打开地下通道页并自动触发「生成推荐」（条件不全时需手动补选）。导出的 <code>pokecatch-box.json</code> 也可在攻略站「我的 Box」页面导入。存档不会上传到攻略站。</p>
 
       <details id="local-solver" class="local-solver" open>
-        <summary>计算推荐阵容（服务端 / 本机）</summary>
-        <p class="hint">支持地下通道、神兽挑战 / 精英、宝可方块首领、糖果工厂与世界首领。服务端计算把当前 Box 通过 HTTPS 发送到下方配置的服务端求解，不占用本机算力；本机计算仅支持地下通道且完全离线。</p>
+        <summary>计算推荐阵容（本机 / 服务端）</summary>
+        <p class="hint">支持地下通道、神兽挑战 / 精英、宝可方块首领、糖果工厂与世界首领。本机计算（地下通道）完全离线，不会把存档发给任何服务器，并自动排除已出战过地下通道、正在捕捉神兽等不可用个体，目前仅支持旧版 6 个洞窟；其他计算使用服务端计算，把当前 Box 通过 HTTPS 发送到下方配置的服务端求解。</p>
         <div class="solver-grid">
           <label>计算内容<select id="solve-mode" aria-label="计算内容">
             <option value="underground">地下通道</option>
@@ -63,8 +63,8 @@
             <option value="world">世界首领</option>
           </select></label>
           <label>计算方式<select id="solve-engine" aria-label="计算方式">
+            <option value="local">本机计算（地下通道 · 离线）</option>
             <option value="server">服务端计算</option>
-            <option value="local">本机计算（仅地下）</option>
           </select></label>
         </div>
         <div id="ug-targets" class="cave-grid">
@@ -166,14 +166,14 @@
       </label>
     </section>
 
-    <section id="ug-server-btn-card" class="setting-card" aria-label="地下通道页面服务端计算按钮">
+    <section id="ug-server-btn-card" class="setting-card" aria-label="地下通道页面本机计算按钮">
       <div class="setting-copy">
-        <strong>显示地下通道「服务端计算」按钮</strong>
-        <p>开启后，游戏地下通道页面标题栏显示「服务端计算」按钮，按当前已开启的探险位置与洞窟请求服务端推荐队；未开启的位置自动跳过，结果可在页面内复制队伍文本。</p>
+        <strong>显示地下通道「本机计算」按钮</strong>
+        <p>开启后，游戏地下通道页面标题栏显示「本机计算」按钮，按当前已开启的探险位置与洞窟在浏览器本机计算推荐队；不读取服务端也不上传存档，自动排除已出战过地下通道、正在捕捉神兽、寄养 / 糖果工厂等不可用个体。未开启的位置自动跳过，结果可在页面内复制队伍文本。</p>
         <small id="ug-server-btn-hint" class="setting-hint" role="status" aria-live="polite"></small>
       </div>
       <label class="switch" title="开启 / 关闭">
-        <input id="ug-server-btn-toggle" type="checkbox" role="switch" aria-label="显示地下通道服务端计算按钮">
+        <input id="ug-server-btn-toggle" type="checkbox" role="switch" aria-label="显示地下通道本机计算按钮">
         <span class="switch-track" aria-hidden="true"></span>
       </label>
     </section>
@@ -188,7 +188,7 @@
   </main>
 
   <footer class="footer">
-    Box 导出与备份只读取本机存档（PokeCatch 读 <code>gachamon-save-v1</code>，Poke'Boom 读 IndexedDB），不会上传；「按当前 Box 生成地下阵容」仅写入攻略站在本浏览器的存储。「服务端计算」会把当前 Box 发送到上方配置的服务端求解，服务端不落盘；「本机计算」完全离线。队伍导入与 +1 / 全部 +1 通过游戏界面完成，不会直接改写存档。导出的 Box 为 <code>pc-box-1</code> 格式，可在攻略站「我的 Box」导入。
+    Box 导出与备份只读取本机存档（PokeCatch 读 <code>gachamon-save-v1</code>，Poke'Boom 读 IndexedDB），不会上传；「按当前 Box 生成地下阵容」仅写入攻略站在本浏览器的存储。「本机计算」（地下通道）完全离线、不会上传存档；其他模式的「服务端计算」会把当前 Box 发送到上方配置的服务端求解，服务端不落盘。队伍导入与 +1 / 全部 +1 通过游戏界面完成，不会直接改写存档。导出的 Box 为 <code>pc-box-1</code> 格式，可在攻略站「我的 Box」导入。
   </footer>
 
   <script src="dex-data.js"></script>

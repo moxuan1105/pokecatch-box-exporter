@@ -51,6 +51,32 @@
     try { port.postMessage({ type: 'ready' }); } catch (e) { /* ignore */ }
   });
 
+  // Content scripts cannot create offscreen documents themselves; do it here
+  // so the Underground page can run the local solver without opening the popup.
+  async function ensureOffscreenDocument() {
+    if (!chrome.offscreen) throw new Error('当前浏览器不支持后台计算');
+    if (await chrome.offscreen.hasDocument()) return;
+    try {
+      await chrome.offscreen.createDocument({
+        url: 'solver.html',
+        reasons: ['WORKERS'],
+        justification: 'Run the local Underground team solver in a Web Worker'
+      });
+    } catch (e) {
+      if (!(await chrome.offscreen.hasDocument())) throw e;
+    }
+  }
+
+  chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
+    if (!msg || msg.type !== 'pcie-ensure-offscreen') return;
+    ensureOffscreenDocument().then(function () {
+      sendResponse({ ok: true });
+    }).catch(function (err) {
+      sendResponse({ ok: false, error: String((err && err.message) || err) });
+    });
+    return true;
+  });
+
   // Content scripts live in the game page and are subject to its CSP/CORS.
   // Proxy server API calls through the extension worker so host_permissions apply.
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
