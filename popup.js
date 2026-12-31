@@ -1097,12 +1097,9 @@
 
   function onSolveModeChange() {
     solveMode = els.solveMode ? els.solveMode.value : 'underground';
-    if (!solveMode || solveMode === 'elite') {
-      solveMode = 'underground';
-      if (els.solveMode) els.solveMode.value = 'underground';
-    }
     var isUnderground = solveMode === 'underground';
     if (els.ugTargets) els.ugTargets.hidden = !isUnderground;
+    if (els.ugFullSim && els.ugFullSim.parentElement) els.ugFullSim.parentElement.hidden = !isUnderground;
     if (els.challengeTargets) els.challengeTargets.hidden = isUnderground;
     if (els.challengeSearch) els.challengeSearch.hidden = solveMode !== 'elite';
     if (els.blocFlavor) els.blocFlavor.hidden = solveMode !== 'bloc';
