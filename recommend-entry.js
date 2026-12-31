@@ -66,6 +66,63 @@ const TYPE_ZH = {
   bug: '虫', rock: '岩石', ghost: '幽灵', dragon: '龙', dark: '恶', steel: '钢', fairy: '妖精'
 };
 
+// Mega forme ids (7xxxx) used by zone mega bosses and chapter raids, mapped
+// back to the base species for labels. Mirrors eliteBoxTarget.raidBase.
+const RAID_BASE = {
+  71501: 150, 71502: 150, 73801: 380, 73811: 381,
+  73841: 384, 77191: 719, 73821: 382, 73831: 383
+};
+const REGION_ZH = {
+  kanto: '关都', johto: '城都', hoenn: '芳缘', sinnoh: '神奥', unova: '合众', kalos: '卡洛斯'
+};
+const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V'];
+
+// Elite challenge targets follow the guide's challenge picker semantics
+// (winModes.challengeStage): stage 0 is the plain zone / roam / mega
+// encounter, stages 1-5 are elite tiers (only for bosses that carry tier
+// multipliers), stage 6 is the chroma battle; chapter raids carry an
+// explicit shiny flag because their validator requires one.
+function eliteCatalogTargets() {
+  const zones = data.zones || [];
+  const extraZones = data.extraZones || [];
+  const shinyTargets = data.shinyTargets || [];
+  const targets = [];
+  const push = (label, group, target) => targets.push({ label, group, target });
+  zones.forEach(zone => {
+    if (zone.mega) return;
+    push(name(zone.id) + ' · 区域首领', '区域首领（普通捕获）', { id: zone.id, encounter: 'zone', tier: 0 });
+  });
+  extraZones.filter(zone => zone.roam).forEach(zone => {
+    push(name(zone.id) + ' · 游走首领', '游走首领', { id: zone.id, encounter: 'roam', tier: 0 });
+  });
+  zones.filter(zone => shinyTargets.includes(zone.id)).forEach(zone => {
+    push(name(zone.id) + '★ · 异色捕获', '异色捕获', { id: zone.id, encounter: 'chroma', tier: 0 });
+  });
+  extraZones.filter(zone => zone.mega).forEach(zone => {
+    const base = RAID_BASE[zone.id] || zone.id;
+    push(name(base) + ' · 超级团体战', '超级团体战', { id: zone.id, encounter: 'mega', tier: 0 });
+  });
+  (data.chapterRaids || []).forEach(raid => {
+    const base = RAID_BASE[raid.id] || raid.id;
+    const shinyOnly = raid.shinyOnly === true;
+    push(name(base) + ' · 章节团体战' + (shinyOnly ? '（异色）' : ''), '章节团体战',
+      { id: raid.id, encounter: 'chapterRaid', tier: 0, shinyFoe: shinyOnly });
+  });
+  zones.filter(zone => !zone.mega && zone.tiers).forEach(zone => {
+    for (let tier = 1; tier <= 5; tier++) {
+      push(name(zone.id) + ' · 精英 ' + ROMAN[tier], '精英挑战', { id: zone.id, tier });
+    }
+  });
+  (data.leagues || []).forEach(league => {
+    const region = REGION_ZH[league.region] || league.region || league.id;
+    for (let tier = 1; tier <= 5; tier++) {
+      push(region + '联盟 · ' + ROMAN[tier], '联盟连战',
+        { id: league.region || league.id, encounter: 'league', tier });
+    }
+  });
+  return targets;
+}
+
 function parisDay() {
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
@@ -80,10 +137,15 @@ function parisDay() {
 }
 
 // Same shape the solver API's /catalog endpoint returned, built locally.
+const name = id => (pokedex[id] && pokedex[id].nameZh) || '#' + id;
+
 function buildCatalog() {
-  const name = id => (pokedex[id] && pokedex[id].nameZh) || '#' + id;
   return {
     modes: [
+      {
+        id: 'elite',
+        targets: eliteCatalogTargets()
+      },
       {
         id: 'bloc',
         targets: data.bloc.bosses.map(id => ({
