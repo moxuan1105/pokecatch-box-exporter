@@ -478,6 +478,7 @@
       '.pcie-ug-panel .pcie-ug-settings .pcie-ug-settings-hint{flex-basis:100%;font-size:11px;color:#8fb3d4;}' +
       '.pcie-ug-panel .pcie-ug-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;margin:6px 0;' +
       'background:#1b2b42;border:1px solid #2e4766;border-radius:8px;}' +
+      '.pcie-ug-panel .pcie-ug-row .pcie-ug-rate{color:#8fe3b0;font-weight:700;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap;}' +
       '.pcie-ug-panel .pcie-ug-row span{overflow-wrap:anywhere;}' +
       '.pcie-ug-panel .pcie-ug-row b{color:#ffd875;}' +
       '.pcie-ug-panel button.pcie-ug-copy{flex:none;min-height:26px;padding:2px 9px;border:1px solid #3b5b80;border-radius:6px;' +
@@ -1491,9 +1492,13 @@
     }
     const lines = [];
     plans.forEach((plan, i) => {
+      const rate = plan && plan.selected && typeof plan.selected.rate === 'number' && Number.isFinite(plan.selected.rate)
+        ? plan.selected.rate : null;
+      const rateText = rate !== null ? '（胜率 ' + (rate * 100).toFixed(1) + '%' +
+        (typeof plan.avgWinTurns === 'number' && plan.avgWinTurns > 0 ? ' · 平均 ' + plan.avgWinTurns.toFixed(1) + ' 回合获胜' : '') + '）' : '';
       const members = evtTeamFromOrder(plan.order, box);
       const title = '方案 ' + (i + 1) + ' · ' + (targetLabel || label || '');
-      const text = '推荐队 · ' + title + '\n' + members.join('、');
+      const text = '推荐队 · ' + title + rateText + '\n' + members.join('、');
       lines.push(text);
       const row = document.createElement('div');
       row.className = 'pcie-ug-row';
@@ -1501,6 +1506,13 @@
       const b = document.createElement('b');
       b.textContent = '方案 ' + (i + 1) + (i === 0 ? '（首选）' : '');
       info.appendChild(b);
+      if (rate !== null) {
+        const rateSpan = document.createElement('span');
+        rateSpan.className = 'pcie-ug-rate';
+        rateSpan.textContent = ' 胜率 ' + (rate * 100).toFixed(1) + '%' +
+          (typeof plan.avgWinTurns === 'number' && plan.avgWinTurns > 0 ? ' · ' + plan.avgWinTurns.toFixed(1) + ' 回合' : '');
+        info.appendChild(rateSpan);
+      }
       info.appendChild(document.createTextNode(' · ' + (members.join('、') || '含借入/客座成员，需自行补齐')));
       const btn = document.createElement('button');
       btn.type = 'button';

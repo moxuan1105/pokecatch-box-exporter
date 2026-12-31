@@ -716,7 +716,11 @@
 
   function tripText(trip) {
     var members = tripMembers(trip);
-    return '推荐队 · ' + (trip.title || '地下') + '\n' +
+    var rateSuffix = typeof trip.rate === 'number' && Number.isFinite(trip.rate)
+      ? '（胜率 ' + (trip.rate * 100).toFixed(1) + '%' +
+        (typeof trip.avgWinTurns === 'number' && trip.avgWinTurns > 0 ? ' · 平均 ' + trip.avgWinTurns.toFixed(1) + ' 回合获胜' : '') + '）'
+      : '';
+    return '推荐队 · ' + (trip.title || '地下') + rateSuffix + '\n' +
       members.map(function (m) { return m.name + (m.shiny ? '★' : ''); }).join('、');
   }
 
@@ -769,6 +773,13 @@
       var title = document.createElement('b');
       title.textContent = trip.title;
       info.appendChild(title);
+      if (typeof trip.rate === 'number' && Number.isFinite(trip.rate)) {
+        var rate = document.createElement('span');
+        rate.className = 'trip-rate';
+        rate.textContent = ' 胜率 ' + (trip.rate * 100).toFixed(1) + '%' +
+          (typeof trip.avgWinTurns === 'number' && trip.avgWinTurns > 0 ? ' · ' + trip.avgWinTurns.toFixed(1) + ' 回合' : '');
+        info.appendChild(rate);
+      }
       info.appendChild(document.createTextNode(' · ' + (names || '无可映射的本机成员')));
       var button = document.createElement('button');
       button.type = 'button';
@@ -1235,10 +1246,15 @@
     els.serverHint.classList.toggle('warn', !!isError);
   }
 
+  function planRate(plan) {
+    var rate = plan && plan.selected && typeof plan.selected.rate === 'number' ? plan.selected.rate : null;
+    return rate !== null && Number.isFinite(rate) ? rate : null;
+  }
+
   function serverReportTrips(report, label) {
     var trips = [];
-    var push = function (title, order) {
-      if (Array.isArray(order) && order.length) trips.push({ title: title, order: order });
+    var push = function (title, order, extra) {
+      if (Array.isArray(order) && order.length) trips.push(Object.assign({ title: title, order: order }, extra || {}));
     };
     if (solveMode === 'underground') {
       var list = undergroundTrips(report, solveThemes, solvePlan, null);
@@ -1247,18 +1263,26 @@
       });
     } else if (solveMode === 'elite') {
       (report.plans || []).slice(0, 3).forEach(function (plan, i) {
-        push('推荐队 ' + (i + 1) + ' · ' + label, plan.order);
+        var rate = planRate(plan);
+        var extra = rate !== null ? { rate: rate } : {};
+        if (plan && typeof plan.avgWinTurns === 'number' && plan.avgWinTurns > 0) extra.avgWinTurns = plan.avgWinTurns;
+        push('推荐队 ' + (i + 1) + ' · ' + label, plan.order, extra);
       });
     } else if (solveMode === 'bloc') {
-      push('宝可方块首领推荐队 · ' + label, (report.recommended && report.recommended.order) ||
-        (report.plans && report.plans[0] && report.plans[0].order));
+      var blocPlan = (report.recommended && report.recommended.order ? report.recommended : null) ||
+        (report.plans && report.plans[0] && report.plans[0].order ? report.plans[0] : null);
+      var blocRate = blocPlan ? planRate(blocPlan) : null;
+      push('宝可方块首领推荐队 · ' + label, blocPlan && blocPlan.order, blocRate !== null ? { rate: blocRate } : {});
     } else if (solveMode === 'candy') {
-      push('糖果工厂推荐队 · ' + label, (report.recommendation && report.recommendation.order) ||
-        (report.finalists && report.finalists[0] && report.finalists[0].order));
+      var candyPlan = (report.recommendation && report.recommendation.order ? report.recommendation : null) ||
+        (report.finalists && report.finalists[0] && report.finalists[0].order ? report.finalists[0] : null);
+      var candyRate = candyPlan ? planRate(candyPlan) : null;
+      push('糖果工厂推荐队 · ' + label, candyPlan && candyPlan.order, candyRate !== null ? { rate: candyRate } : {});
     } else if (solveMode === 'world') {
       if (Array.isArray(report.teams)) {
         report.teams.slice(0, 5).forEach(function (team, i) {
-          push('世界首领护盾队 ' + (i + 1), team && team.order);
+          var rate = planRate(team);
+          push('世界首领护盾队 ' + (i + 1), team && team.order, rate !== null ? { rate: rate } : {});
         });
       } else {
         push('世界首领捕获队', report.order);

@@ -393,6 +393,13 @@ code {
   accent-color: #ffcf4a;
 }
 
+.local-trip .trip-rate {
+  color: #0b6b52;
+  font-weight: 700;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
 .challenge-targets input,
 .challenge-targets select,
 .cave-grid select,
