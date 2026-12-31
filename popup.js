@@ -23,6 +23,7 @@
   var solveReport = null;
   var solveRemaining = null;
   var currentUnderground = null;
+  var currentGuideBox = null;
   var serverCatalog = null;
   var challengeItems = [];
   var activeJobId = null;
@@ -154,13 +155,13 @@
       evtServerButtonEnabled = saved.evtServerButton !== false;
     } catch (e) { /* ignore */ }
     if (els.evtServerBtnToggle) els.evtServerBtnToggle.checked = evtServerButtonEnabled;
-    if (els.evtServerBtnHint) els.evtServerBtnHint.textContent = evtServerButtonEnabled ? '已开启：神兽挑战队伍界面显示「服务端计算」按钮。' : '已关闭：神兽挑战队伍界面不显示该按钮。';
+    if (els.evtServerBtnHint) els.evtServerBtnHint.textContent = evtServerButtonEnabled ? '已开启：神兽挑战队伍界面显示「本机计算」按钮。' : '已关闭：神兽挑战队伍界面不显示该按钮。';
   }
 
   async function onEvtServerButtonChange() {
     evtServerButtonEnabled = !!(els.evtServerBtnToggle && els.evtServerBtnToggle.checked);
     try { await chrome.storage.local.set({ evtServerButton: evtServerButtonEnabled }); } catch (e) { /* ignore */ }
-    if (els.evtServerBtnHint) els.evtServerBtnHint.textContent = evtServerButtonEnabled ? '已开启：神兽挑战队伍界面显示「服务端计算」按钮。' : '已关闭：神兽挑战队伍界面不显示该按钮。';
+    if (els.evtServerBtnHint) els.evtServerBtnHint.textContent = evtServerButtonEnabled ? '已开启：神兽挑战队伍界面显示「本机计算」按钮。' : '已关闭：神兽挑战队伍界面不显示该按钮。';
   }
 
   async function onUgServerButtonChange() {
@@ -267,6 +268,7 @@
     resultBox = null;
     skippedMons = 0;
     currentUnderground = null;
+    currentGuideBox = null;
     clearStatus();
     showOnly('loading');
 
@@ -324,7 +326,20 @@
 
     var result;
     try {
-      result = await runInTab(tab.id, ['box.js', 'extract.js']);
+      // The seed export needs the page's BUILD id, which lives in the main
+      // world. Snapshot it into <html data-pcie-build> before extracting.
+      if (/^https:\/\/pokecatch-online\.app\//.test(tab.url || '')) {
+        try {
+          await chrome.scripting.executeScript({
+            target: { tabId: tab.id },
+            world: 'MAIN',
+            func: function () {
+              document.documentElement.setAttribute('data-pcie-build', String(globalThis.BUILD || ''));
+            }
+          });
+        } catch (e) { /* the seed attach falls back to VERSION/UNAVAILABLE */ }
+      }
+      result = await runInTab(tab.id, ['box.js', 'seed-box.js', 'extract.js']);
     } catch (e) {
       showNotice('无法访问当前页面', '请确认游戏页已完全加载后重试。如果刚更新过扩展，请刷新游戏页。', [describeError(e)]);
       return;
@@ -338,6 +353,7 @@
     currentBox = result.box;
     skippedMons = result.skipped || 0;
     currentUnderground = result.underground || null;
+    currentGuideBox = result.guideBox || null;
     renderBox(currentBox);
     showOnly('content');
   }
@@ -415,15 +431,41 @@
     if (!currentBox) return;
     clearStatus();
     try {
-      var s = PokeCatchBox.summarize(currentBox);
+      // Prefer the guide's own pickBox output: it carries the bookmark version
+      // and today's Underground seed, so the file can also be uploaded to the
+      // guide like the bookmark export. Falls back to the trimmed box.
+      var payload = currentGuideBox || currentBox;
+      var seedState = guideSeedState(payload);
+      var s = PokeCatchBox.summarize(payload);
       var stamp = timestamp();
       var base = isPokeboomUrl(currentTab && currentTab.url) ? 'pokeboom-box' : 'pokecatch-box';
       var name = base + '-' + stamp + '.json';
-      downloadText(name, JSON.stringify(currentBox));
-      setStatus('已导出 ' + name + '（' + s.total.toLocaleString('en-US') + ' 只）' + skippedNote());
+      downloadText(name, JSON.stringify(payload));
+      setStatus('已导出 ' + name + '（' + s.total.toLocaleString('en-US') + ' 只）' +
+        (seedState ? ' · ' + seedState : '') + (payload === currentBox ? skippedNote() : ''));
     } catch (e) {
       setStatus('下载失败：' + describeError(e), true);
     }
+  }
+
+  // Human-readable one-liner about the attached Underground seed, if any.
+  function guideSeedState(box) {
+    if (!box) return '';
+    if (box.undergroundSeed && box.undergroundSeed.shown && box.undergroundSeed.shown.length === 4) {
+      return '已附带今日种子数据';
+    }
+    var issues = {
+      SCREEN: '种子缺坑位信息（导出时不在探险页）',
+      BUSY: '种子未附上（还有队伍在外）',
+      LOCKED: '种子未附上（坑位未全开）',
+      POOL: '种子未附上（条件不足）',
+      DATE: '种子未附上（地下日期未更新）',
+      DONE: '种子未附上（今日已派满）',
+      COUNTER: '种子未附上（派遣状态异常）',
+      VERSION: '种子未附上（游戏版本未支持）',
+      UNAVAILABLE: '种子未附上（请刷新游戏页）'
+    };
+    return issues[box.undergroundSeedIssue] || '';
   }
 
   function normalizeGuideUrl(value) {
@@ -517,12 +559,25 @@
   // the "Generate teams" button as soon as the Box settings produce a target.
   // If the Box lacks context (old export, missing bays/link), the button stays
   // disabled and the script stops quietly so the player can fill it in.
+  // With a complete Underground seed attached, the page auto-enters seed mode
+  // and starts its own forecast, so the regular button must not be clicked.
   function autoClickGenerate() {
     if (window.__pcieAutoGenerate) return;
     window.__pcieAutoGenerate = true;
     var tries = 0;
     var timer = setInterval(function () {
       tries++;
+      var seedButton = document.querySelector('button[data-ug="seed"]');
+      if (seedButton && seedButton.getAttribute('aria-pressed') === 'true') {
+        // Seed mode is active; the seed panel runs its own calculation.
+        clearInterval(timer);
+        return;
+      }
+      if (document.querySelector('dialog.seed-prompt[open]')) {
+        // The seed dialog needs a decision; leave it to the player.
+        clearInterval(timer);
+        return;
+      }
       var buttons = document.querySelectorAll('button.run');
       for (var i = 0; i < buttons.length; i++) {
         var button = buttons[i];
@@ -549,7 +604,11 @@
     els.planUnderground.disabled = true;
     try {
       var importId = Date.now();
-      var snapshot = Object.assign({}, currentBox, { importId: importId });
+      // The guide-bound box comes from the guide's own pickBox (seed-box.js),
+      // so Underground seed "used" indices match its roster. Fall back to the
+      // trimmed display box when the seed module is unavailable.
+      var guideSource = currentGuideBox || currentBox;
+      var snapshot = Object.assign({}, guideSource, { importId: importId });
       var tab = await chrome.tabs.create({ url: base });
       try {
         await waitForTabComplete(tab.id);
@@ -570,7 +629,9 @@
         target: { tabId: tab.id },
         func: autoClickGenerate
       });
-      setStatus('已写入 ' + PokeCatchBox.summarize(currentBox).total.toLocaleString('en-US') + ' 只并自动开始生成；若条件不全，请在地下通道页补选后点「生成推荐」。');
+      var seedNote = guideSeedState(guideSource);
+      setStatus('已写入 ' + PokeCatchBox.summarize(guideSource).total.toLocaleString('en-US') + ' 只' +
+        (seedNote ? '，' + seedNote : '') + '并自动开始生成；若条件不全，请在地下通道页补选后点「生成推荐」。');
     } catch (e) {
       setStatus('打开地下配队失败：' + describeError(e), true);
     } finally {
@@ -873,13 +934,14 @@
       if (saved.solveEngineV2) solveEngine = saved.solveEngineV2;
       if (saved.ugPlan === 'easy' || saved.ugPlan === 'income') solvePlan = saved.ugPlan;
     } catch (e) { /* ignore */ }
+    // 服务端计算暂已隐藏，始终走本机计算。
+    solveEngine = 'local';
     if (els.serverUrl) els.serverUrl.value = serverUrl;
     if (els.serverToken) els.serverToken.value = serverToken;
     if (els.solveMode) els.solveMode.value = solveMode;
     if (els.solveEngine) els.solveEngine.value = solveEngine;
     if (els.ugPlan) els.ugPlan.value = solvePlan;
     onSolveModeChange();
-    await loadServerCatalog();
   }
 
   function onServerConfigChange() {
@@ -975,21 +1037,23 @@
 
   function onSolveModeChange() {
     solveMode = els.solveMode ? els.solveMode.value : 'underground';
-    var isUnderground = solveMode === 'underground';
-    if (els.ugTargets) els.ugTargets.hidden = !isUnderground;
-    if (els.challengeTargets) els.challengeTargets.hidden = isUnderground;
-    if (els.challengeSearch) els.challengeSearch.hidden = solveMode !== 'elite';
-    if (els.blocFlavor) els.blocFlavor.hidden = solveMode !== 'bloc';
-    var localOption = els.solveEngine ? els.solveEngine.querySelector('option[value="local"]') : null;
-    if (localOption) localOption.disabled = !isUnderground;
-    if (!isUnderground && els.solveEngine && els.solveEngine.value === 'local') {
-      els.solveEngine.value = 'server';
+    // 服务端计算暂已隐藏：本机计算目前只支持地下通道，其余选项停用。
+    if (els.solveMode) {
+      Array.prototype.forEach.call(els.solveMode.options, function (option) {
+        option.disabled = option.value !== 'underground';
+      });
     }
-    if (isUnderground && els.caveSelects && els.caveSelects.length) initLocalSolver();
-    solveEngine = els.solveEngine ? els.solveEngine.value : 'server';
-    if (els.challengeSearch) els.challengeSearch.value = '';
-    renderChallengeOptions();
-    solveEngine = els.solveEngine ? els.solveEngine.value : 'server';
+    if (!solveMode || solveMode !== 'underground') {
+      solveMode = 'underground';
+      if (els.solveMode) els.solveMode.value = 'underground';
+    }
+    if (els.ugTargets) els.ugTargets.hidden = false;
+    if (els.challengeTargets) els.challengeTargets.hidden = true;
+    if (els.challengeSearch) els.challengeSearch.hidden = true;
+    if (els.blocFlavor) els.blocFlavor.hidden = true;
+    if (els.caveSelects && els.caveSelects.length) initLocalSolver();
+    solveEngine = 'local';
+    if (els.solveEngine) els.solveEngine.value = 'local';
     syncUgPlanVisibility();
     saveServerConfig();
   }
@@ -1253,6 +1317,10 @@
 
   function startSolve() {
     if (!currentBox) return;
+    if (solveMode !== 'underground') {
+      setLocalStatus('本机计算暂只支持地下通道，其他计算暂已隐藏。', true);
+      return;
+    }
     if (solveEngine === 'server') startServerSolve();
     else startLocalSolve();
   }

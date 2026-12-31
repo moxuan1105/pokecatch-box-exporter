@@ -40,6 +40,13 @@ const compute = await build({
   // Classic worker so the solver worker can spawn nested slots directly.
   format: 'iife'
 });
+const recommend = await build({
+  ...shared,
+  entryPoints: [join(here, 'recommend-entry.js')],
+  outfile: join(here, 'recommend-worker.js'),
+  // Classic worker spawned by solver-host for elite / bloc / candy / world.
+  format: 'iife'
+});
 
 function report(meta, label) {
   const key = Object.keys(meta.metafile.outputs)[0];
@@ -48,3 +55,4 @@ function report(meta, label) {
 }
 report(solver, 'solver-worker.js');
 report(compute, 'compute-worker.js');
+report(recommend, 'recommend-worker.js');

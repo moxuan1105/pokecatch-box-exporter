@@ -623,6 +623,13 @@
   var evtBusy = false;
   var evtCatalogCache = null;
   var evtCatalogAt = 0;
+  var evtSolveSeq = 0;
+  var evtSolveJob = '';
+  var evtSolveBox = null;
+  var evtSolveInfo = null;
+  var evtSolveEncounter = '';
+  var evtSolveRevision = 0;
+  var evtSolveSettings = null;
   var ugPanelEl = null;
   var UG_THEMES = [
     'flooded', 'volcanic', 'crystal', 'dark', 'ancient', 'galleries',
@@ -1298,7 +1305,8 @@
   function evtTeamFromOrder(order, box) {
     const names = ugNameMap();
     const members = (order || []).map(key => {
-      if (!/^srv-[a-f0-9]+:\d+$/.test(String(key))) return '';
+      // Local solver keys are "<revision>:<index>"; server keys were "srv-<hash>:<index>".
+      if (!/^(?:srv-[a-f0-9]+|[0-9]+):\d+$/.test(String(key))) return '';
       const index = Number(String(key).split(':')[1]);
       const mon = box.mons && box.mons[index];
       if (!mon) return '';
@@ -1313,7 +1321,7 @@
     const panel = ensureUgPanel();
     panel.innerHTML = '';
     const head = document.createElement('h3');
-    head.textContent = '神兽挑战 · 服务端推荐';
+    head.textContent = '神兽挑战 · 本机推荐';
     const close = document.createElement('button');
     close.type = 'button';
     close.textContent = '×';
@@ -1390,14 +1398,84 @@
     return evtCatalogCache;
   }
 
-  async function runEvtServerSolve() {
-    const settings = await readUgSettings();
-    const base = ugNormalizeBase(settings.serverUrl);
-    const token = String(settings.serverToken || '').trim();
-    if (!base || !token) {
-      setUgPanelMessage('请先在插件弹窗中填写服务端地址与 API 令牌。', true);
+  function evtTargetFor(info, encounter) {
+    if (info.tier > 0) return { id: info.bossId, tier: info.tier };
+    return { id: info.bossId, encounter: encounter || 'zone', tier: 0 };
+  }
+
+  // Night phase for simulation runs follows the game clock (20:00-08:00);
+  // eliteNight inside the solver pins the always-night bosses itself.
+  function evtNightNow() {
+    const hour = new Date().getHours();
+    return hour >= 20 || hour < 8;
+  }
+
+  function evtLocalRequest(encounter) {
+    return {
+      mode: 'elite',
+      box: evtSolveBox,
+      revision: evtSolveRevision,
+      target: evtTargetFor(evtSolveInfo, encounter),
+      quality: (evtSolveSettings && evtSolveSettings.ugQuality) || 'quick',
+      night: evtNightNow(),
+      context: { simulation: true, eliteTeamCount: 5, eliteRoster: 'own' },
+      threads: (evtSolveSettings && evtSolveSettings.solveThreads) || 'auto'
+    };
+  }
+
+  function evtSendRequest(encounter) {
+    const jobId = evtSolveJob;
+    chrome.runtime.sendMessage({ type: 'pcie-solve', id: jobId, request: evtLocalRequest(encounter) }, function (response) {
+      if (jobId !== evtSolveJob || !evtBusy) return;
+      const err = chrome.runtime.lastError && chrome.runtime.lastError.message;
+      if (!err && response && response.ok === false) err = response.error || '求解器拒绝任务';
+      if (err) {
+        evtBusy = false;
+        evtSolveBox = null;
+        syncEvtButton();
+        setUgPanelMessage('无法连接本机计算进程：' + localSolverErrorText(err), true);
+      }
+    });
+  }
+
+  function onEvtLocalMessage(msg) {
+    if (!msg || msg.id !== evtSolveJob || !evtBusy) return;
+    if (msg.type === 'pcie-solve-progress') {
+      setUgPanelMessage('本机计算中：' + ugProgressText(msg.progress) + '…');
       return;
     }
+    if (msg.type !== 'pcie-solve-result') return;
+    const result = msg.result || {};
+    // A plain capture boss may be the zone or the roaming encounter; the
+    // solver rejects the wrong one with INVALID_TARGET, so retry once.
+    if (result.reason === 'INVALID_TARGET' && evtSolveEncounter === 'zone' &&
+      evtSolveInfo && evtSolveInfo.tier === 0) {
+      evtSolveEncounter = 'roam';
+      setUgPanelMessage('当前目标可能是游走首领，换用游走规则重新计算…');
+      evtSendRequest('roam');
+      return;
+    }
+    evtBusy = false;
+    syncEvtButton();
+    const box = evtSolveBox;
+    const info = evtSolveInfo;
+    evtSolveBox = null;
+    if (result.status === 'complete' || result.status === 'partial') {
+      if (box && info) {
+        const bestText = showEvtResults(result, box, info.title, info.title);
+        if (bestText && eventPickerOpen()) {
+          setUgPanelMessage('推荐已计算，正在自动安排上阵…');
+          autoEventImport(bestText).catch(() => {});
+        }
+      } else {
+        setUgPanelMessage('求解完成，但缺少结果映射数据，请重新计算。', true);
+      }
+    } else {
+      setUgPanelMessage('本机计算失败：' + (UG_ERROR_ZH[result.reason] || result.reason || '未知错误'), true);
+    }
+  }
+
+  async function runEvtLocalSolve() {
     const info = evtBossInfo();
     if (!info) {
       setUgPanelMessage('无法识别当前神兽挑战目标，请重新打开队伍界面后重试。', true);
@@ -1410,67 +1488,39 @@
       setUgPanelMessage(String((e && e.message) || e), true);
       return;
     }
+    if (!box.mons || !box.mons.length) {
+      setUgPanelMessage('当前库存没有可出战的宝可梦。', true);
+      return;
+    }
+    const jobId = 'evt-page-' + (++evtSolveSeq);
+    evtSolveJob = jobId;
+    const settings = await readUgSettings();
+    evtSolveSettings = settings;
+    evtSolveInfo = info;
+    evtSolveBox = box;
+    evtSolveRevision = Date.now();
+    evtSolveEncounter = info.tier > 0 ? '' :
+      (info.encounter === 'chroma' || info.encounter === 'mega' ? info.encounter : 'zone');
     evtBusy = true;
     syncEvtButton();
-    setUgPanelMessage('正在读取挑战目标并提交服务端计算…');
+    setUgPanelMessage('正在本机计算（' + info.title + '）… 可用 ' + box.mons.length + ' 只。');
     try {
-      const headers = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token };
-      const catalog = await loadEvtCatalog(base, headers);
-      const matched = evtMatchTarget(catalog, info);
-      if (!matched) {
-        setUgPanelMessage('攻略站数据中未找到该首领目标（#' + info.bossId + '），暂无法计算。', true);
-        return;
-      }
-      const rulesRes = await ugServerFetch(new URL('rules', base).href, { headers: headers });
-      if (!rulesRes.ok) throw new Error(rulesRes.status === 401 ? '服务端令牌无效，请在插件弹窗更新令牌。' : ('读取服务端规则失败：HTTP ' + rulesRes.status));
-      const rules = rulesRes.data || {};
-      const body = {
-        mode: 'elite',
-        box: box,
-        target: matched.target,
-        quality: settings.ugQuality || 'quick',
-        gameVersion: rules.gameVersion,
-        build: rules.build
-      };
-      let res = await ugServerFetch(new URL('plan', base).href, { method: 'POST', headers: headers, body: JSON.stringify(body) });
-      let data = res.data || {};
-      if (!res.ok) {
-        const errText = { 401: '服务端令牌无效，请在插件弹窗更新令牌。', 409: '游戏 / 规则版本不一致，请更新服务端规则。', 503: '服务端繁忙，请稍后重试。' };
-        throw new Error(errText[res.status] || data.message || ('服务端返回 ' + res.status));
-      }
-      let report = data.report || null;
-      if (!report && data.jobId) {
-        setUgPanelMessage('服务端计算中（' + info.title + '）…');
-        const deadline = Date.now() + 180000;
-        while (!report && Date.now() < deadline) {
-          await sleep(1000);
-          const poll = await ugServerFetch(new URL(data.pollUrl || ('jobs/' + data.jobId), base).href, { headers: headers });
-          const job = poll.data || {};
-          if (!poll.ok) throw new Error('查询任务失败：HTTP ' + poll.status);
-          if (job.status === 'complete' || job.status === 'partial') report = job.report;
-          else if (job.status === 'failed' || job.status === 'cancelled') {
-            throw new Error(job.error === 'RULES_MISMATCH' ? '服务端规则版本不一致。' : ('服务端计算失败：' + (job.error || '未知错误')));
-          }
-        }
-        if (!report) throw new Error('服务端计算超时，请稍后重试。');
-      }
-      const bestText = showEvtResults(report, box, matched.label, matched.label);
-      if (bestText && eventPickerOpen()) {
-        setUgPanelMessage('推荐已计算，正在自动安排上阵…');
-        await autoEventImport(bestText);
-      }
+      await ensureLocalSolver();
+      if (jobId !== evtSolveJob) return;
+      evtSendRequest(evtSolveEncounter);
     } catch (e) {
-      setUgPanelMessage('服务端计算失败：' + String((e && e.message) || e), true);
-    } finally {
+      if (jobId !== evtSolveJob) return;
       evtBusy = false;
+      evtSolveBox = null;
       syncEvtButton();
+      setUgPanelMessage('启动本机计算失败：' + localSolverErrorText(e), true);
     }
   }
 
   function syncEvtButton() {
     const btn = document.getElementById('pcie-evt-server-btn');
     if (btn) {
-      btn.textContent = evtBusy ? '计算中…' : '服务端计算';
+      btn.textContent = evtBusy ? '计算中…' : '本机计算';
       btn.classList.toggle('busy', evtBusy);
       btn.disabled = evtBusy;
     }
@@ -1493,13 +1543,13 @@
     btn.id = 'pcie-evt-server-btn';
     btn.type = 'button';
     btn.className = 'btn small gold pcie-ug-solve-btn pcie-import-btn';
-    btn.textContent = evtBusy ? '计算中…' : '服务端计算';
-    btn.title = '按当前神兽挑战首领与难度，请求服务端计算推荐队伍';
+    btn.textContent = evtBusy ? '计算中…' : '本机计算';
+    btn.title = '按当前神兽挑战首领与难度，在浏览器本机计算推荐队伍（不上传存档）';
     btn.addEventListener('pointerdown', event => event.stopPropagation());
     btn.addEventListener('click', event => {
       event.preventDefault();
       event.stopPropagation();
-      if (!evtBusy) runEvtServerSolve();
+      if (!evtBusy) runEvtLocalSolve();
     });
     const sum = head.querySelector('.map-sum');
     const opt = sum && sum.querySelector('#evt-opt');
@@ -2846,6 +2896,7 @@
     initPlusOneSetting();
     initUgButtonSetting();
     try { chrome.runtime.onMessage.addListener(onUgLocalMessage); } catch (e) { /* ignore */ }
+    try { chrome.runtime.onMessage.addListener(onEvtLocalMessage); } catch (e) { /* ignore */ }
     setInterval(syncUi, 250);
   }
 

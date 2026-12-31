@@ -1,9 +1,11 @@
-// Offscreen document host: owns the local Underground solver Web Worker.
+// Offscreen document host: owns the local Underground solver Web Worker and
+// the local recommendation solver Worker (elite / bloc / candy / world).
 // MV3 service workers are terminated after 30s, so long computations live here.
 (function () {
   'use strict';
 
-  var worker = null;
+  var solverWorker = null;
+  var recoWorker = null;
   var serial = 0;
   var active = new Map();
 
@@ -28,9 +30,7 @@
     active.clear();
   }
 
-  function ensureWorker() {
-    if (worker) return worker;
-    worker = new Worker('solver-worker.js', { type: 'module' });
+  function attachWorker(worker) {
     worker.onmessage = function (event) {
       var data = event.data;
       var entry = active.get(data.id);
@@ -44,15 +44,28 @@
     };
     worker.onerror = function (event) {
       failAll((event && event.message) || 'WORKER_ERROR');
-      if (worker) worker.terminate();
-      worker = null;
+      if (solverWorker === worker) solverWorker = null;
+      if (recoWorker === worker) recoWorker = null;
+      worker.terminate();
     };
     return worker;
   }
 
+  function ensureSolverWorker() {
+    if (solverWorker) return solverWorker;
+    solverWorker = attachWorker(new Worker('solver-worker.js', { type: 'module' }));
+    return solverWorker;
+  }
+
+  function ensureRecoWorker() {
+    if (recoWorker) return recoWorker;
+    recoWorker = attachWorker(new Worker('recommend-worker.js'));
+    return recoWorker;
+  }
+
   function stopWorker() {
-    if (worker) worker.terminate();
-    worker = null;
+    if (solverWorker) { solverWorker.terminate(); solverWorker = null; }
+    if (recoWorker) { recoWorker.terminate(); recoWorker = null; }
     failAll('CANCELLED');
   }
 
@@ -67,7 +80,10 @@
       };
       active.set(id, entry);
       try {
-        ensureWorker().postMessage({ id: id, request: msg.request });
+        var worker = msg.request && msg.request.mode && msg.request.mode !== 'underground'
+          ? ensureRecoWorker()
+          : ensureSolverWorker();
+        worker.postMessage({ id: id, request: msg.request });
         sendResponse({ ok: true });
       } catch (e) {
         active.delete(id);

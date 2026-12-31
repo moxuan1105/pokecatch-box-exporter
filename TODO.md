@@ -60,3 +60,9 @@
 - `box.js` 新增 `undergroundStatus(save)`：按存档 `under.day`（Europe/Paris 日切）、`under.sent`（缺失时回退 `under.used` 人数 ÷ 3）与坑位数对应的每日上限 8/9/10/10 计算今日剩余趟数；弹窗摘要、本机计算提示与页面结果面板都会显示，剩余不足时结果只截取前 N 趟。
 - 游戏页本机计算浮层内置「方案偏好 / 计算档位」设置行（与弹窗共用 `ugPlan` / `ugQuality` 存储键，弹窗的档位现也已持久化）；改方案即时切换结果，改档位下次计算生效。
 - 「自动」线程默认降为最多 4（手动仍可选至 8）：每个计算 Worker 都会加载一份约 2MB 的求解器包，线程过多加上大 Box 可能挤爆 offscreen 进程内存导致扩展崩溃。
+
+## 已同步 · 神兽挑战本机计算，服务端计算隐藏
+
+- 新增 `recommend-entry.js` → `recommend-worker.js`：打包攻略站 `createRecommendationSolver`（elite / bloc / candy / world），由 `solver-host.js` 按 `request.mode` 路由（非 underground 走 recommend Worker），复用同一套嵌套 `compute-worker.js` 并行槽与线程数设置。
+- 神兽挑战页按钮改为「本机计算」：直接从页面识别 `{id, tier, encounter}` 构建目标（普通捕获先按洞窟目标尝试，`INVALID_TARGET` 时自动换游走目标重算一次），请求携带 `simulation` 上下文与游戏昼夜（20:00–08:00 为夜）；结果浮层支持复制与自动安排上阵。
+- 弹窗隐藏「计算方式」与服务端配置卡片，「计算内容」仅保留地下通道（其余选项停用）；游戏页服务端计算入口全部下线（相关代码保留，便于日后恢复）。
