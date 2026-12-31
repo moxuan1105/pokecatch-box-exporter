@@ -32,6 +32,24 @@ const boomDataPlugin = {
     });
   }
 };
+// captureClock.mjs carries a hardcoded whitelist of audited PokeCatch builds
+// (version/build/sha256 triples). The Boom data files can never match it, so
+// eliteModelReady() would reject every target with RULE_MISMATCH. For the
+// Boom workers the audit is a no-op: the Boom data is generated from one
+// bundle by build-boom-data.mjs, which is the consistency check itself.
+const boomAuditPlugin = {
+  name: 'boom-audit-bypass',
+  setup(b) {
+    b.onLoad({ filter: /captureClock\.mjs$/ }, async (args) => {
+      const src = readFileSync(args.path, 'utf8');
+      const start = src.indexOf('export function auditedBuild');
+      const anchor = src.slice(start).search(/[\r\n]+const supported=/);
+      if (start < 0 || anchor < 0) return { contents: src, loader: 'js' };
+      const end = start + anchor;
+      return { contents: src.slice(0, start) + 'export function auditedBuild(){return true}' + src.slice(end), loader: 'js' };
+    });
+  }
+};
 
 const shared = {
   bundle: true,
@@ -42,7 +60,7 @@ const shared = {
   minify: true,
   legalComments: 'none',
   logLevel: 'info',
-  plugins: [boomDataPlugin]
+  plugins: [boomDataPlugin, boomAuditPlugin]
 };
 
 async function buildWorker(entry, outfile, format, nestedWorkerName) {

@@ -122,6 +122,83 @@ const unown = byId.get(201);
 for (let letter = 1; letter <= 26; letter++) {
   stats[20100 + letter] = { base: unown.stats, types: unown.types, learn: unown.learn || [] };
 }
+
+// ---------- Inline formes registered at runtime in browser-entry.js ----------
+// Names for formes we synthesize here (used by the pokemon index below).
+const inlineNames = {};
+// 1) installUnovaNative(a, {...}) carries full dex entries for the seasonal
+//    Deerling/Sawsbuck formes (serverUnovaContent gate, data shipped inline).
+function extractBalanced(src, from, open, close) {
+  const start = src.indexOf(open, from);
+  if (start < 0) throw new Error(`balanced scan: ${open} not found`);
+  let depth = 0, inStr = null, esc = false, end = -1;
+  for (let j = start; j < src.length; j++) {
+    const ch = src[j];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === inStr) inStr = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') { inStr = ch; continue; }
+    if (ch === open) depth++;
+    else if (ch === close) { depth--; if (depth === 0) { end = j; break; } }
+  }
+  if (end < 0) throw new Error('balanced scan: unterminated');
+  return src.slice(start, end + 1);
+}
+const unovaCall = bundle.indexOf(')(a,{"forms":[{"id":58501');
+if (unovaCall >= 0) {
+  const unova = new Function('return (' + extractBalanced(bundle, unovaCall + 4, '{', '}') + ')')();
+  for (const entry of unova.dex || []) {
+    if (entry && entry.stats && entry.types) {
+      stats[entry.id] = { base: entry.stats, types: entry.types, learn: entry.learn || [] };
+      inlineNames[entry.id] = entry.name;
+    }
+  }
+}
+// 2) Pika'Squette (90025): a SPECIALS clone of Pikachu (stats/learn inherited
+//    from base 25, only the id/name/flags change).
+const specialsMatch = bundle.match(/\[\{id:90025,base:25,name:"([^"]+)"\}\]/);
+if (specialsMatch && stats[25]) {
+  stats[90025] = { base: stats[25].base, types: stats[25].types, learn: stats[25].learn };
+  inlineNames[90025] = specialsMatch[1];
+}
+// 3) Holiday Pikachu (90125): holidayForm26 pushes a full entry (electric/ice,
+//    own stats + learn list) at runtime.
+const holidayIdx = bundle.indexOf('function holidayForm26');
+if (holidayIdx >= 0) {
+  const learnSrc = extractBalanced(bundle, bundle.indexOf('const learn=', holidayIdx), '[', ']');
+  const learn = new Function('return (' + learnSrc + ')')();
+  const statsKeyAt = bundle.indexOf('stats:{hp:', holidayIdx);
+  const statsSrc = extractBalanced(bundle, statsKeyAt + 'stats:'.length, '{', '}');
+  const holidayStats = new Function('return (' + statsSrc + ')')();
+  const typesKeyAt = bundle.indexOf('types:[', holidayIdx);
+  const typesSrc = extractBalanced(bundle, typesKeyAt + 'types:'.length, '[', ']');
+  const holidayTypes = new Function('return (' + typesSrc + ')')();
+  const nameMatch = bundle.slice(holidayIdx, holidayIdx + 800).match(/name:"([^"]+)"\s*,unique/);
+  stats[90125] = { base: holidayStats, types: holidayTypes, learn };
+  inlineNames[90125] = nameMatch ? nameMatch[1] : '圣诞皮卡丘';
+}
+// Inline forme names go into the pokemon index so recommendations can show
+// them; unknown ids (Kalos species 651-721, megas 70000+species*10+n, region
+// formes) stay server-side in Boom and are skipped by parseBox.
+
+// ---------- PokeCatch superset fallback ----------
+// Boom v0.5.02 gates its Kalos species (651-721), mega formes
+// (70000 + species*10 + n) and gender/pattern formes behind the server and
+// ships no dex rows for them in the client bundle. The same developer's
+// PokeCatch 0.6.401 rules ship complete entries (stats/types/learn) for those
+// very ids, so fill every id Boom does not define from the PokeCatch superset
+// — the same superset strategy already used for the move table.
+let pcFallbackCount = 0;
+for (const [id, row] of Object.entries(pcRules.stats)) {
+  if (stats[id] || !row || !row.types) continue;
+  const base = row.base || row.stats;
+  if (!base) continue;
+  stats[id] = { base, types: row.types, learn: row.learn || [] };
+  pcFallbackCount++;
+}
 const rules = {
   ...pcRules,
   ...meta,
@@ -162,12 +239,16 @@ const targets = {
   ...pcTargets,
   ...meta,
   zones,
-  regions: boomRegions,
+  // Keep the PokeCatch region/league tables unfiltered: Boom saves can carry
+  // eliteProgress.access.regions entries (e.g. "kalos") that parseBox
+  // validates against targets.leagues, and the stats/pools are PokeCatch
+  // supersets anyway. Boom's own zone catalogue stays the bundle's boss table.
+  regions: pcTargets.regions,
   shinyTargets: (pcTargets.shinyTargets || []).filter(id => stats[id]),
-  leagues: (pcTargets.leagues || []).filter(l => boomRegions.includes(l.region)),
+  leagues: pcTargets.leagues,
   events: (pcTargets.events || []).filter(e => e && (!e.id || stats[e.id])),
   underground: { ...pcTargets.underground, themes: ugThemes },
-  // Boom v0.5.02 has no Kalos, no mega chapter raids, no public chapter raids.
+  // Boom v0.5.02 has no mega chapter raids and no public chapter raids.
   extraZones: (pcTargets.extraZones || []).filter(z => boomRegions.includes(z.region)),
   chapterRaids: [],
   leagueTiers: boom.CONFIG.ELITE.TIERS,
@@ -182,14 +263,59 @@ writeFileSync(join(here, 'boom-win-targets.json'), JSON.stringify(targets));
 const index = {};
 for (const [id, row] of Object.entries(pcIndex)) {
   if (Number.isInteger(Number(id)) && stats[id]) index[id] = row;
-}writeFileSync(join(here, 'boom-pokemon-index.json'), JSON.stringify(index));
+}
+// Inline formes (seasonal Deerling/Sawsbuck, Pika'Squette, holiday Pikachu)
+// have no PokeCatch index row; build rows in the same shape as pcIndex.
+for (const [id, name] of Object.entries(inlineNames)) {
+  if (index[id]) continue;
+  const st = stats[id];
+  if (!st) continue;
+  const nid = Number(id);
+  const row = {
+    id: nid,
+    num: null,
+    nameZh: null,
+    nameEn: name,
+    baseNameZh: null,
+    baseNameEn: name,
+    formZh: null,
+    formEn: null,
+    types: st.types,
+    typesZh: null,
+    bst: Object.values(st.base).reduce((a, b) => a + b, 0),
+    legendary: false,
+    mythical: false
+  };
+  // Inherit the base species' display data (num / Chinese names) when known.
+  const baseId = nid === 90025 || nid === 90125 ? 25 : null;
+  const baseRow = baseId ? pcIndex[String(baseId)] : null;
+  if (baseRow) {
+    row.num = baseRow.num;
+    row.nameZh = nid === 90125 ? name : null;
+    row.baseNameZh = baseRow.nameZh;
+    row.baseNameEn = baseRow.nameEn;
+    row.typesZh = null;
+  } else {
+    // Seasonal formes: 585xx/586xx → base species 585/586.
+    const m = String(id).match(/^(\d{3})0\d$/);
+    const baseNum = m ? Number(m[1]) : null;
+    const baseRow2 = baseNum ? pcIndex[String(baseNum)] : null;
+    if (baseRow2) {
+      row.num = baseNum;
+      row.baseNameZh = baseRow2.nameZh;
+      row.baseNameEn = baseRow2.nameEn;
+      row.formEn = name.replace(/^.*\((.*)\)$/, '$1');
+    }
+  }
+  index[id] = row;
+}
+writeFileSync(join(here, 'boom-pokemon-index.json'), JSON.stringify(index));
 
 // ---------- box-rules-boom.json ----------
 const boxRules = JSON.parse(readFileSync(join(pcData, 'box-rules.json'), 'utf8'));
 writeFileSync(join(here, 'boom-box-rules.json'), JSON.stringify({
   ...boxRules,
-  version: meta.version,
-  build: meta.build
+  ...meta
 }));
 
 // ---------- win-reference-boom.json ----------
@@ -200,6 +326,6 @@ writeFileSync(join(here, 'boom-win-reference.json'), JSON.stringify({
 }));
 
 console.log('Boom data written:');
-console.log('  rules: stats', Object.keys(stats).length, 'moves', Object.keys(moves).length);
+console.log('  rules: stats', Object.keys(stats).length, '(+' + pcFallbackCount + ' from PokeCatch superset)', 'moves', Object.keys(moves).length);
 console.log('  targets: zones', zones.length, 'regions', boomRegions.join(','), 'ug themes', undergroundThemes.join(','));
 console.log('  index:', Object.keys(index).length);
