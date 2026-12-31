@@ -53,3 +53,8 @@
 - `build-solver.mjs` 同时产出 `solver-worker.js`（ESM，求解调度）与 `compute-worker.js`（IIFE，单个并行计算槽），求解器通过嵌套 Worker 真正并行计算，创建失败时回退到线程内模拟槽位。
 - 弹窗底部新增「本机计算线程数」设置（`chrome.storage.local` 键 `solveThreads`），可选自动（逻辑核心数一半）或 1 / 2 / 4 / 8 …（不超过当前电脑逻辑核心数，且求解器最多 8 线程）；弹窗与游戏页「本机计算」按钮均按该设置请求 `threads`。
 - 修复游戏页「本机计算」一直停在计算中：offscreen 文档只能使用 `chrome.runtime`，且 `chrome.runtime.sendMessage` 不会送达 content script；现由 `solver-host.js` 附带来源标签页信息，`background.js` 用 `chrome.tabs.sendMessage` 把进度与结果转发到对应标签页。
+
+## 已同步 · 方案偏好与今日剩余次数
+
+- 攻略站报告同时返回 `income`（总收益优先）与 `easy`（省操作优先）两套方案；弹窗计算区新增「方案偏好」（`chrome.storage.local` 键 `ugPlan`），弹窗与页面结果面板均可即时切换两套方案，无需重新计算。
+- `box.js` 新增 `undergroundStatus(save)`：按存档 `under.day`（Europe/Paris 日切）、`under.sent`（缺失时回退 `under.used` 人数 ÷ 3）与坑位数对应的每日上限 8/9/10/10 计算今日剩余趟数；弹窗摘要、本机计算提示与页面结果面板都会显示，剩余不足时结果只截取前 N 趟。

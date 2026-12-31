@@ -19,6 +19,10 @@
   var solveMode = 'underground';
   var solveEngine = 'local';
   var solveThreads = 'auto';
+  var solvePlan = 'income';
+  var solveReport = null;
+  var solveRemaining = null;
+  var currentUnderground = null;
   var serverCatalog = null;
   var challengeItems = [];
   var activeJobId = null;
@@ -79,6 +83,8 @@
       serverToken: $('server-token'),
       serverHint: $('server-hint'),
       ugQuality: $('ug-quality'),
+      ugPlan: $('ug-plan'),
+      ugPlanRow: $('ug-plan-row'),
       solveThreads: $('solve-threads'),
       solveThreadsHint: $('solve-threads-hint'),
       solveLocal: $('solve-local'),
@@ -109,6 +115,7 @@
     if (els.solveMode) els.solveMode.addEventListener('change', onSolveModeChange);
     if (els.solveEngine) els.solveEngine.addEventListener('change', onSolveEngineChange);
     if (els.solveThreads) els.solveThreads.addEventListener('change', onSolveThreadsChange);
+    if (els.ugPlan) els.ugPlan.addEventListener('change', onUgPlanChange);
     if (els.serverUrl) els.serverUrl.addEventListener('change', onServerConfigChange);
     if (els.serverToken) els.serverToken.addEventListener('change', onServerConfigChange);
     if (els.challengeSearch) els.challengeSearch.addEventListener('input', renderChallengeOptions);
@@ -257,6 +264,7 @@
     currentBox = null;
     resultBox = null;
     skippedMons = 0;
+    currentUnderground = null;
     clearStatus();
     showOnly('loading');
 
@@ -327,6 +335,7 @@
 
     currentBox = result.box;
     skippedMons = result.skipped || 0;
+    currentUnderground = result.underground || null;
     renderBox(currentBox);
     showOnly('content');
   }
@@ -355,7 +364,11 @@
     els.statUnder.textContent = s.inUnderground.toLocaleString('en-US');
     els.statDaycare.textContent = s.inDaycare.toLocaleString('en-US');
     if (box.underground) {
-      els.undergroundLine.textContent = '地下通道：' + s.undergroundSlots + ' 个坑位 · 最高起层 F' + s.undergroundBest;
+      var ugLine = '地下通道：' + s.undergroundSlots + ' 个坑位 · 最高起层 F' + s.undergroundBest;
+      if (currentUnderground && typeof currentUnderground.remaining === 'number') {
+        ugLine += ' · 今日剩余 ' + currentUnderground.remaining + ' / ' + currentUnderground.maxTrips + ' 趟';
+      }
+      els.undergroundLine.textContent = ugLine;
       els.undergroundLine.hidden = false;
     } else {
       els.undergroundLine.hidden = true;
@@ -702,8 +715,8 @@
     setLocalStatus(message || ('计算完成，共 ' + solveTrips.length + ' 组推荐队。'));
   }
 
-  function undergroundTrips(report, themes) {
-    var plan = (report && (report.income || report.easy)) || {};
+  function extractTripsFromPlan(plan, themes) {
+    if (!plan) return [];
     var branches = plan.branches;
     if (branches && Array.isArray(branches.byWave) && branches.byWave.length) {
       var order = CAVES.map(function (row) { return row[0]; });
@@ -754,11 +767,26 @@
       if (pathTrips.length) return pathTrips;
     }
     if (Array.isArray(plan.trips) && plan.trips.length) return plan.trips;
-    return (report && report.easy && Array.isArray(report.easy.trips) && report.easy.trips) || [];
+    return [];
+  }
+
+  function undergroundTrips(report, themes, plan, remaining) {
+    var chosen = plan === 'easy' ? 'easy' : 'income';
+    var primary = report && report[chosen];
+    var fallback = report && (chosen === 'income' ? report.easy : report.income);
+    var trips = extractTripsFromPlan(primary, themes);
+    if (!trips.length) trips = extractTripsFromPlan(fallback, themes);
+    if (typeof remaining === 'number' && remaining > 0 && trips.length > remaining) {
+      trips = trips.slice(0, remaining);
+    }
+    return trips;
   }
 
   function renderLocalTrips(report) {
-    var trips = undergroundTrips(report, solveThemes);
+    solveReport = report;
+    var planLabel = solvePlan === 'easy' ? '省操作优先' : '总收益优先';
+    var fullTrips = undergroundTrips(report, solveThemes, solvePlan, null);
+    var trips = undergroundTrips(report, solveThemes, solvePlan, solveRemaining);
     renderSolveResults(trips.map(function (trip, i) {
       return {
         order: trip.order,
@@ -766,7 +794,19 @@
           (trip.fromFloor ? ' · F' + trip.fromFloor : '')
       };
     }), null);
-    if (trips.length) setLocalStatus('本机计算完成，共 ' + trips.length + ' 趟。');
+    if (trips.length) {
+      var note = '本机计算完成（' + planLabel + '），共 ' + trips.length + ' 趟';
+      if (typeof solveRemaining === 'number' && solveRemaining === 0) {
+        note += '；今日地下通道次数已用完，此方案可供下一天参考';
+      } else if (typeof solveRemaining === 'number' && solveRemaining > 0) {
+        if (fullTrips.length > trips.length) {
+          note += '；今日剩余 ' + solveRemaining + ' 趟，完整方案共 ' + fullTrips.length + ' 趟，已截取前 ' + trips.length + ' 趟';
+        } else {
+          note += '；今日剩余 ' + solveRemaining + ' 趟';
+        }
+      }
+      setLocalStatus(note + '。');
+    }
   }
 
   function onSolverMessage(msg) {
@@ -812,7 +852,8 @@
         serverUrl: serverUrl,
         serverToken: serverToken,
         solveMode: solveMode,
-        solveEngineV2: solveEngine
+        solveEngineV2: solveEngine,
+        ugPlan: solvePlan
       });
     } catch (e) { /* ignore */ }
   }
@@ -823,16 +864,18 @@
 
   async function initServerConfig() {
     try {
-      var saved = await chrome.storage.local.get(['serverUrl', 'serverToken', 'solveMode', 'solveEngineV2']);
+      var saved = await chrome.storage.local.get(['serverUrl', 'serverToken', 'solveMode', 'solveEngineV2', 'ugPlan']);
       if (saved.serverUrl) serverUrl = normalizeServerBase(saved.serverUrl) || defaultServerUrl;
       if (typeof saved.serverToken === 'string') serverToken = saved.serverToken;
       if (saved.solveMode) solveMode = saved.solveMode;
       if (saved.solveEngineV2) solveEngine = saved.solveEngineV2;
+      if (saved.ugPlan === 'easy' || saved.ugPlan === 'income') solvePlan = saved.ugPlan;
     } catch (e) { /* ignore */ }
     if (els.serverUrl) els.serverUrl.value = serverUrl;
     if (els.serverToken) els.serverToken.value = serverToken;
     if (els.solveMode) els.solveMode.value = solveMode;
     if (els.solveEngine) els.solveEngine.value = solveEngine;
+    if (els.ugPlan) els.ugPlan.value = solvePlan;
     onSolveModeChange();
     await loadServerCatalog();
   }
@@ -941,12 +984,27 @@
     solveEngine = els.solveEngine ? els.solveEngine.value : 'server';
     if (els.challengeSearch) els.challengeSearch.value = '';
     renderChallengeOptions();
+    solveEngine = els.solveEngine ? els.solveEngine.value : 'server';
+    syncUgPlanVisibility();
     saveServerConfig();
   }
 
   function onSolveEngineChange() {
     solveEngine = els.solveEngine ? els.solveEngine.value : 'server';
+    syncUgPlanVisibility();
     saveServerConfig();
+  }
+
+  function syncUgPlanVisibility() {
+    if (!els.ugPlanRow) return;
+    els.ugPlanRow.hidden = !(solveMode === 'underground' && solveEngine === 'local');
+  }
+
+  function onUgPlanChange() {
+    if (!els.ugPlan) return;
+    solvePlan = els.ugPlan.value === 'easy' ? 'easy' : 'income';
+    saveServerConfig();
+    if (solveReport && els.localResult && !els.localResult.hidden) renderLocalTrips(solveReport);
   }
 
   function renderChallengeOptions() {
@@ -1028,7 +1086,7 @@
       if (Array.isArray(order) && order.length) trips.push({ title: title, order: order });
     };
     if (solveMode === 'underground') {
-      var list = undergroundTrips(report, solveThemes);
+      var list = undergroundTrips(report, solveThemes, solvePlan, null);
       list.forEach(function (trip, i) {
         push('第 ' + (i + 1) + ' 趟 · ' + (caveName[trip.theme] || trip.theme || '地下'), trip.order);
       });
@@ -1109,6 +1167,7 @@
     }
     var token = ++solveJob;
     solveTrips = [];
+    solveReport = null;
     resultBox = currentBox;
     els.localResult.hidden = true;
     els.solveLocal.disabled = true;
@@ -1197,7 +1256,10 @@
             var box = PokeCatchBox.undergroundBox(save);
             var trimmed = PokeCatchBox.trimToKnown(box, PokeCatchBox.knownIds());
             trimmed.box.game = 'pokecatch';
-            return { ok: true, box: trimmed.box, excluded: full.mons.length - trimmed.box.mons.length };
+            return {
+              ok: true, box: trimmed.box, excluded: full.mons.length - trimmed.box.mons.length,
+              underground: typeof PokeCatchBox.undergroundStatus === 'function' ? PokeCatchBox.undergroundStatus(save) : null
+            };
           } catch (e) {
             return { ok: false, message: String((e && e.message) || e) };
           }
@@ -1229,6 +1291,8 @@
     var jobId = ++solveJob;
     solveTrips = [];
     solveThemes = themes;
+    solveReport = null;
+    solveRemaining = null;
     els.localResult.hidden = true;
     els.solveLocal.disabled = true;
     setLocalStatus('正在读取当前可出战的宝可梦…');
@@ -1252,7 +1316,12 @@
       });
       resultBox = solveBox;
       var excluded = prepared.excluded || 0;
-      setLocalStatus('正在启动本机求解器…' +
+      var ugStatus = prepared.underground || null;
+      solveRemaining = ugStatus && typeof ugStatus.remaining === 'number' ? ugStatus.remaining : null;
+      var remainText = solveRemaining !== null
+        ? '今日地下通道剩余 ' + solveRemaining + ' / ' + ugStatus.maxTrips + ' 趟。'
+        : '';
+      setLocalStatus('正在启动本机求解器…' + remainText +
         (excluded ? '已排除 ' + excluded + ' 只已出战地下通道 / 神兽捕捉中等不可用个体。' : ''));
       await ensureOffscreen();
       if (jobId !== solveJob) return;

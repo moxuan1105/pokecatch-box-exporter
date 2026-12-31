@@ -169,6 +169,32 @@
     }
   }
 
+  // The game allows 8 / 9 / 10 / 10 Underground trips per day for 1-4 open bays.
+  var TRIP_LIMIT = [0, 8, 9, 10, 10];
+
+  // Remaining Underground trips today, read from the save's own counters.
+  // under.sent is reset lazily on the first Underground action of the Paris
+  // day, so a stale day must be treated as zero dispatched trips.
+  function undergroundStatus(s) {
+    var under = s && s.under && typeof s.under === 'object' ? s.under : null;
+    if (!under) return null;
+    var slots = Math.max(1 + (under.extra || 0), Array.isArray(under.slots) ? under.slots.length : 0);
+    slots = Math.max(1, Math.min(4, slots));
+    var maxTrips = TRIP_LIMIT[slots] || 0;
+    var day = parisDayKey();
+    var sent = 0;
+    if (day && under.day === day) {
+      if (typeof under.sent === 'number' && isFinite(under.sent) && under.sent >= 0) {
+        sent = Math.floor(under.sent);
+      } else if (under.used && typeof under.used === 'object') {
+        // Each dispatched trip records its three members in under.used.
+        sent = Math.floor(Object.keys(under.used).length / 3);
+      }
+    }
+    sent = Math.max(0, Math.min(maxTrips, sent));
+    return { day: day, slots: slots, maxTrips: maxTrips, sent: sent, remaining: Math.max(0, maxTrips - sent) };
+  }
+
   function undergroundBusy(s) {
     var busy = new Set();
     function add(uid) { if (uid != null) busy.add(String(uid)); }
@@ -309,6 +335,7 @@
     BOX_FORMAT: BOX_FORMAT,
     pickBox: pickBox,
     undergroundBox: undergroundBox,
+    undergroundStatus: undergroundStatus,
     summarize: summarize,
     knownIds: knownIds,
     trimToKnown: trimToKnown

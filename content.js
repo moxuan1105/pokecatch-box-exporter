@@ -465,6 +465,10 @@
       '.pcie-ug-panel h3 button{background:none;border:0;color:#9ec0dd;font-size:16px;cursor:pointer;line-height:1;}' +
       '.pcie-ug-panel .pcie-ug-msg{margin:0;color:#b8d4ec;}' +
       '.pcie-ug-panel .pcie-ug-msg.err{color:#ff9b93;}' +
+      '.pcie-ug-panel .pcie-ug-plan{display:flex;gap:6px;margin:0 0 6px;}' +
+      '.pcie-ug-panel .pcie-ug-plan button{flex:1;min-height:28px;padding:3px 8px;border:1px solid #3b5b80;border-radius:7px;' +
+      'background:#1b2b42;color:#cfe3f7;font:inherit;font-size:12px;cursor:pointer;}' +
+      '.pcie-ug-panel .pcie-ug-plan button.active{border-color:#ffd875;background:#2a405e;color:#ffd875;font-weight:700;}' +
       '.pcie-ug-panel .pcie-ug-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;margin:6px 0;' +
       'background:#1b2b42;border:1px solid #2e4766;border-radius:8px;}' +
       '.pcie-ug-panel .pcie-ug-row span{overflow-wrap:anywhere;}' +
@@ -591,6 +595,10 @@
   var ugSolveJob = '';
   var ugSolveBox = null;
   var ugSolveThemes = [];
+  var ugSolvePlan = 'income';
+  var ugSolveRemaining = null;
+  var ugLastResult = null;
+  var ugLastBox = null;
   var UG_PHASE_ZH = {
     loading: '加载求解器', starting: '读取条件', profile: '分析库存',
     shortlist: '初筛队伍', plan: '编排行程', edits: '复核招式',
@@ -670,7 +678,7 @@
   function readUgSettings() {
     return new Promise(resolve => {
       try {
-        chrome.storage.local.get({ ugServerButton: true, serverUrl: '', serverToken: '', ugQuality: 'quick', solveThreads: 'auto' }, data => resolve(data || {}));
+        chrome.storage.local.get({ ugServerButton: true, serverUrl: '', serverToken: '', ugQuality: 'quick', solveThreads: 'auto', ugPlan: 'income' }, data => resolve(data || {}));
       } catch (e) { resolve({}); }
     });
   }
@@ -717,7 +725,10 @@
       const box = PokeCatchBox.undergroundBox(save);
       const trimmed = PokeCatchBox.trimToKnown(box, PokeCatchBox.knownIds());
       trimmed.box.game = 'pokecatch';
-      return { box: trimmed.box, total: full.mons.length, excluded: full.mons.length - trimmed.box.mons.length };
+      return {
+        box: trimmed.box, total: full.mons.length, excluded: full.mons.length - trimmed.box.mons.length,
+        underground: typeof PokeCatchBox.undergroundStatus === 'function' ? PokeCatchBox.undergroundStatus(save) : null
+      };
     } catch (e) {
       throw new Error('解析本机存档失败：' + String((e && e.message) || e));
     }
@@ -772,7 +783,7 @@
     if (result.status === 'complete' || result.status === 'partial') {
       const box = ugSolveBox;
       ugSolveBox = null;
-      if (box) showUgResults(result, box);
+      if (box) showUgResults(result, box, ugSolvePlan);
       else setUgPanelMessage('求解完成，但缺少结果映射数据，请重新计算。', true);
     } else {
       ugSolveBox = null;
@@ -857,8 +868,8 @@
 
   // The 12-cave solver returns wave branches; pick the trips for the open
   // caves and fall back through node paths / plain trips for older reports.
-  function ugReportTrips(report, themes) {
-    const plan = (report && (report.income || report.easy)) || {};
+  function extractUgPlanTrips(plan, themes) {
+    if (!plan) return [];
     const branches = plan.branches;
     const order = UG_THEMES;
     if (branches && Array.isArray(branches.byWave) && branches.byWave.length) {
@@ -906,11 +917,29 @@
       if (pathTrips.length) return pathTrips;
     }
     if (Array.isArray(plan.trips) && plan.trips.length) return plan.trips;
-    return (report && report.easy && Array.isArray(report.easy.trips) && report.easy.trips) || [];
+    return [];
   }
 
-  function showUgResults(report, box) {
-    const trips = ugReportTrips(report, ugSolveThemes);
+  function ugReportTrips(report, themes, plan, remaining) {
+    const chosen = plan === 'easy' ? 'easy' : 'income';
+    const primary = report && report[chosen];
+    const fallback = report && (chosen === 'income' ? report.easy : report.income);
+    let trips = extractUgPlanTrips(primary, themes);
+    if (!trips.length) trips = extractUgPlanTrips(fallback, themes);
+    if (typeof remaining === 'number' && remaining > 0 && trips.length > remaining) {
+      trips = trips.slice(0, remaining);
+    }
+    return trips;
+  }
+
+  function showUgResults(report, box, plan) {
+    const chosen = plan === 'easy' ? 'easy' : 'income';
+    const planLabel = chosen === 'easy' ? '省操作优先' : '总收益优先';
+    ugSolvePlan = chosen;
+    ugLastResult = report;
+    ugLastBox = box;
+    const fullTrips = ugReportTrips(report, ugSolveThemes, chosen, null);
+    const trips = ugReportTrips(report, ugSolveThemes, chosen, ugSolveRemaining);
     const names = ugNameMap();
     const byId = {};
     (box.mons || []).forEach(m => { if (!byId[m.id]) byId[m.id] = m; });
@@ -918,7 +947,7 @@
     const panel = ensureUgPanel();
     panel.innerHTML = '';
     const head = document.createElement('h3');
-    head.textContent = '地下通道 · 本机推荐（' + trips.length + ' 趟）';
+    head.textContent = '地下通道 · 本机推荐（' + planLabel + ' · ' + trips.length + ' 趟）';
     const close = document.createElement('button');
     close.type = 'button';
     close.textContent = '×';
@@ -926,6 +955,32 @@
     close.addEventListener('click', hideUgPanel);
     head.appendChild(close);
     panel.appendChild(head);
+    if (report && report.income && report.easy) {
+      const toggle = document.createElement('div');
+      toggle.className = 'pcie-ug-plan';
+      [['income', '总收益优先'], ['easy', '省操作优先']].forEach(item => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = item[1];
+        if (item[0] === chosen) btn.className = 'active';
+        btn.setAttribute('aria-pressed', item[0] === chosen ? 'true' : 'false');
+        btn.addEventListener('click', () => showUgResults(report, box, item[0]));
+        toggle.appendChild(btn);
+      });
+      panel.appendChild(toggle);
+    }
+    if (typeof ugSolveRemaining === 'number') {
+      const note = document.createElement('p');
+      note.className = 'pcie-ug-msg';
+      let text = ugSolveRemaining > 0
+        ? '今日地下通道剩余 ' + ugSolveRemaining + ' 趟'
+        : '今日地下通道次数已用完，以下方案可供下一天参考';
+      if (ugSolveRemaining > 0 && fullTrips.length > trips.length) {
+        text += '（完整方案共 ' + fullTrips.length + ' 趟，已截取前 ' + trips.length + ' 趟）';
+      }
+      note.textContent = text;
+      panel.appendChild(note);
+    }
     if (!trips.length) {
       setUgPanelMessage('求解完成，但当前库存没有排出行程。');
       return;
@@ -1001,15 +1056,23 @@
       slots: active.length
     });
     const settings = await readUgSettings();
+    const ugStatus = prepared.underground || null;
+    ugSolveRemaining = ugStatus && typeof ugStatus.remaining === 'number' ? ugStatus.remaining : null;
+    ugSolvePlan = settings.ugPlan === 'easy' ? 'easy' : 'income';
+    ugLastResult = null;
+    ugLastBox = null;
     const jobId = 'ug-page-' + (++ugSolveSeq);
     ugSolveJob = jobId;
     ugSolveBox = box;
     ugSolveThemes = active;
     ugBusy = true;
     syncUgButton();
+    const remainText = ugSolveRemaining !== null
+      ? ' 今日地下通道剩余 ' + ugSolveRemaining + ' / ' + ugStatus.maxTrips + ' 趟。'
+      : '';
     setUgPanelMessage(
       '正在本机计算（' + active.length + ' 个位置：' + active.map(t => UG_CAVE_ZH[t] || t).join('、') + '）… ' +
-      '可用 ' + box.mons.length + ' 只，已排除 ' + prepared.excluded + ' 只已出战地下通道 / 神兽捕捉中等不可用个体。'
+      '可用 ' + box.mons.length + ' 只，已排除 ' + prepared.excluded + ' 只已出战地下通道 / 神兽捕捉中等不可用个体。' + remainText
     );
     try {
       await ensureLocalSolver();
