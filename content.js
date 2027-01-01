@@ -647,7 +647,8 @@
   var UG_THEME_RE = new RegExp('\\bt-(' + UG_THEMES.join('|') + ')\\b');
   var UG_CAVE_ZH = {
     flooded: '水淹', volcanic: '火山', crystal: '水晶', dark: '幽暗', ancient: '远古', galleries: '坑道',
-    lush: '繁茂', industrial: '工业', frozen: '冰封', ossuary: '骸骨', hideout: '巢穴', meteor: '陨石'
+    lush: '繁茂', industrial: '工业', frozen: '冰封', ossuary: '骸骨', hideout: '巢穴', meteor: '陨石',
+    bones: '骸骨', nest: '巢穴'
   };
   var UG_PILL_ZH = {
     '水淹': 'flooded', '淹没洞窟': 'flooded', '淹没': 'flooded', '水淹洞窟': 'flooded',

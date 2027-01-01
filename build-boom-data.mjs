@@ -339,9 +339,21 @@ writeFileSync(join(here, 'boom-win-rules.json'), JSON.stringify(rules));
 const boomRegions = (boom.STORY.REGIONS || []).map(r => r.key).filter(Boolean);
 const undergroundThemes = (boom.CONFIG.UNDERGROUND.THEMES || []).map(t => t.key);
 // Build underground theme objects in the guide's schema (id/key + types).
-const ugThemes = undergroundThemes.map((key, i) => ({
-  ...(pcTargets.underground.themes.find(t => t.key === key) || { key, id: i, types: [] })
-}));
+// CONFIG.UNDERGROUND.THEMES only lists 6 base themes, while the game UI's
+// themeLabels offers 12 (lush/industrial/frozen/bones/nest/meteor appear on
+// later floors or server-side events). Fall back to the matching PokeCatch
+// theme rows for those extra keys so the local solver accepts every cave the
+// game lets the player pick (bones≈ossuary, nest≈hideout).
+const extraThemeKeys = ['lush', 'industrial', 'frozen', 'ossuary', 'hideout', 'meteor', 'bones', 'nest'];
+const ugThemes = [
+  ...undergroundThemes.map((key, i) => ({
+    ...(pcTargets.underground.themes.find(t => t.key === key) || { key, id: i, types: [] })
+  })),
+  ...extraThemeKeys.map(key => {
+    const pcKey = key === 'bones' ? 'ossuary' : key === 'nest' ? 'hideout' : key;
+    return { ...(pcTargets.underground.themes.find(t => t.key === pcKey) || { types: [] }), key };
+  })
+];
 // Boom's client bundle only ships the 5 base regions' boss table; its Kalos
 // region bosses (716 Xerneas … 721 Volcanion, incl. 72001) and Kalos mega
 // raids are server-side content. Fall back to the PokeCatch 0.6.401 rows so
@@ -447,5 +459,5 @@ writeFileSync(join(here, 'boom-win-reference.json'), JSON.stringify({
 
 console.log('Boom data written:');
 console.log('  rules: stats', Object.keys(stats).length, '(native worker +' + nativeStats + ', PokeCatch superset +' + pcFallbackCount + ', moves +' + nativeMoves + ')');
-console.log('  targets: zones', allZones.length, '(+' + fallbackZones.length + ' PokeCatch Kalos fallback)', 'extraZones', targets.extraZones.length, 'leagues', targets.leagues.length, 'ug themes', undergroundThemes.join(','));
+console.log('  targets: zones', allZones.length, '(+' + fallbackZones.length + ' PokeCatch Kalos fallback)', 'extraZones', targets.extraZones.length, 'leagues', targets.leagues.length, 'ug themes', ugThemes.length);
 console.log('  index:', Object.keys(index).length);
