@@ -71,11 +71,24 @@ const solver = createUndergroundSolver({
 });
 
 function prepare(request) {
-  const box = request.box;
+  const box = { ...request.box };
+  const themes = request.themes || ['', '', '', ''];
+  // Full simulation plans every selected bay of a fresh day. Boom saves can
+  // open 4 bays without setting `under.extra`, or carry `link.to = "unknown"`;
+  // conditions()/requestContext() would then reject with MISSING_CONTEXT.
+  // Align the bay count and clear an unknown link on the solve copy only.
+  if (box.underground && themes.length && themes.every(Boolean)) {
+    box.underground = {
+      ...box.underground,
+      slots: Math.max(1, themes.length),
+      extra: Math.max(0, themes.length - 1)
+    };
+  }
+  if (box.linkTo === undefined || box.linkTo === null || box.linkTo === 'unknown') box.linkTo = null;
   const form = {
     ...freshDay(box),
     simulation: true,
-    themes: request.themes || ['', '', '', ''],
+    themes: themes,
     returned: true,
     link: box.linkTo === undefined || box.linkTo === 'unknown' ? '' : box.linkTo === 'sinnoh' ? 'sinnoh' : 'other'
   };
@@ -83,6 +96,7 @@ function prepare(request) {
   if (!state.target) return { status: 'pending', reason: 'MISSING_CONTEXT' };
   return {
     ...request,
+    box,
     mode: 'underground',
     target: state.target,
     context: { ...state.context, ...request.context },
