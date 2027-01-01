@@ -72,7 +72,7 @@
     if (await chrome.offscreen.hasDocument()) return;
     try {
       await chrome.offscreen.createDocument({
-        url: 'solver.html',
+        url: 'shared/solver.html',
         reasons: ['WORKERS'],
         justification: 'Run the local Underground team solver in a Web Worker'
       });

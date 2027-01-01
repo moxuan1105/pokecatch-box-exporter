@@ -3,11 +3,11 @@
 
   const core = globalThis.PokeCatchTeamCore;
   if (!core) return;
-  const SAVE_KEY = 'gachamon-save-v1';
+  const adapter = globalThis.GameAdapter;
+  if (!adapter) return;
+  const IS_BOOM = adapter.game === 'pokeboom';
   const HOST_ID = 'pcie-root';
   const STYLE_ID = 'pcie-page-style';
-  const IS_BOOM = /(^|\.)pokeboom-online\.club$/i.test(location.hostname);
-  const BOOM_DB = 'pokeboom-local-first-v1';
   let pointerSeq = 42000;
 
   let rootHost = null;
@@ -21,14 +21,7 @@
   let plusOneBusy = false;
   let closeLoops = false;
   let loopsBusy = false;
-  let saveCacheRaw = null;
-  let saveCache = null;
   let dexInfoCache = null;
-  let pbSaveCache = null;
-  let pbSaveAt = 0;
-  let pbSaveRefreshing = null;
-  let pbSaveError = null;
-  let pbRootOverride = new Map();
 
   const SHADOW_CSS = `
     :host {
@@ -217,117 +210,11 @@
   }
 
   function readSave() {
-    if (IS_BOOM) {
-      if (pbSaveCache) return { save: pbSaveCache };
-      return { error: pbSaveError === 'BAD_SAVE' ? 'BAD_SAVE' : 'NO_SAVE' };
-    }
-    try {
-      const raw = localStorage.getItem(SAVE_KEY);
-      if (!raw) return { error: 'NO_SAVE' };
-      const save = JSON.parse(raw);
-      if (!save || !Array.isArray(save.mons)) return { error: 'BAD_SAVE' };
-      return { save: save };
-    } catch (e) {
-      return { error: 'BAD_SAVE' };
-    }
-  }
-
-  function pbReadGame() {
-    return new Promise((resolve, reject) => {
-      let req;
-      try { req = indexedDB.open(BOOM_DB); } catch (e) { reject(e); return; }
-      req.onerror = () => reject(req.error || new Error('IDB_OPEN'));
-      req.onsuccess = () => {
-        const db = req.result;
-        let done = false;
-        const finish = (value, err) => {
-          if (done) return;
-          done = true;
-          try { db.close(); } catch (e) { /* ignore */ }
-          if (err) reject(err); else resolve(value);
-        };
-        try {
-          const tx = db.transaction('records', 'readonly');
-          const cursorReq = tx.objectStore('records').openCursor();
-          cursorReq.onerror = () => finish(null, cursorReq.error || new Error('IDB_CURSOR'));
-          cursorReq.onsuccess = () => {
-            const cursor = cursorReq.result;
-            if (!cursor) { finish(null); return; }
-            const key = String(cursor.key || '');
-            const value = cursor.value;
-            if (key.indexOf('adventure:') === 0 && value && value.state &&
-              value.state.game && Array.isArray(value.state.game.mons)) {
-              finish(value.state.game);
-              return;
-            }
-            try { cursor.continue(); } catch (e) { finish(null, e); }
-          };
-        } catch (e) {
-          finish(null, e);
-        }
-      };
-    });
-  }
-
-  function normalizeBoomSave(game) {
-    const mons = [];
-    const seen = new Set();
-    (game.mons || []).forEach(raw => {
-      if (!raw || raw.uid == null || raw.id == null || raw.egg) return;
-      const uid = String(raw.uid);
-      if (seen.has(uid)) return;
-      seen.add(uid);
-      mons.push({
-        uid: uid,
-        id: Number(raw.id),
-        level: Number(raw.level) || 0,
-        rank: Number(raw.rank) || 0,
-        shiny: !!raw.shiny,
-        fav: !!(raw.favorite || raw.fav),
-        caughtAt: Number(raw.caughtAt) || 0,
-        reg: raw.reg || '',
-        lent: !!raw.lent
-      });
-    });
-    return {
-      mons: mons,
-      team: Array.isArray(game.team) ? game.team.map(String) : [],
-      keepDup: game.keepDup && typeof game.keepDup === 'object' ? game.keepDup : {},
-      // Underground members are stored outside game.mons; carrying them over
-      // keeps the team importer from offering mons that are away.
-      under: game.under && typeof game.under === 'object' ? game.under : null,
-      pension: null,
-      trades: null,
-      link: null
-    };
-  }
-
-  function refreshPbSave(force) {
-    if (!IS_BOOM) return Promise.resolve(null);
-    if (!force && pbSaveCache && Date.now() - pbSaveAt < 800) return Promise.resolve(pbSaveCache);
-    if (pbSaveRefreshing) return pbSaveRefreshing;
-    pbSaveRefreshing = (async () => {
-      try {
-        const game = await pbReadGame();
-        if (game && Array.isArray(game.mons)) {
-          pbSaveCache = normalizeBoomSave(game);
-          pbSaveAt = Date.now();
-          pbSaveError = null;
-        } else {
-          pbSaveError = 'NO_SAVE';
-        }
-      } catch (e) {
-        pbSaveError = 'BAD_SAVE';
-      } finally {
-        pbSaveRefreshing = null;
-      }
-      return pbSaveCache;
-    })();
-    return pbSaveRefreshing;
+    return adapter.readSave();
   }
 
   async function readSaveFresh() {
-    if (IS_BOOM) await refreshPbSave(true);
+    await adapter.refreshSave(true);
     return readSave();
   }
 
@@ -736,22 +623,8 @@
     });
   }
 
-  // Poke'Boom keeps its save in IndexedDB, so the Underground planner reads the
-  // raw game through the boom-box helper and rebuilds a PokeCatch-shaped save
-  // (with under/candy/road/eventTeams) before reusing the shared box helpers.
   async function readUgSave() {
-    if (IS_BOOM) {
-      if (typeof PokeBoomBox === 'undefined' || !PokeBoomBox.readGame || !PokeBoomBox.buildSave) {
-        throw new Error('扩展存档解析模块未加载，请刷新游戏页后重试。');
-      }
-      const game = await PokeBoomBox.readGame();
-      if (!game) throw new Error('未找到本机存档，请先进入游戏并进入可游玩状态。');
-      return PokeBoomBox.buildSave(game);
-    }
-    const cached = readSaveCached();
-    const save = cached && cached.save;
-    if (!save) throw new Error('未找到本机存档，请先进入游戏并进入可游玩状态。');
-    return save;
+    return adapter.readUgSave();
   }
 
   async function readUgLocalBox() {
@@ -763,7 +636,7 @@
       const full = PokeCatchBox.pickBox(save);
       const box = PokeCatchBox.undergroundBox(save);
       const trimmed = PokeCatchBox.trimToKnown(box, PokeCatchBox.knownIds());
-      trimmed.box.game = IS_BOOM ? 'pokeboom' : 'pokecatch';
+      trimmed.box.game = adapter.game;
       return {
         box: trimmed.box, total: full.mons.length, excluded: full.mons.length - trimmed.box.mons.length,
         underground: typeof PokeCatchBox.undergroundStatus === 'function' ? PokeCatchBox.undergroundStatus(save) : null
@@ -785,7 +658,7 @@
     try {
       const full = PokeCatchBox.pickBox(save);
       const trimmed = PokeCatchBox.trimToKnown(full, PokeCatchBox.knownIds());
-      trimmed.box.game = IS_BOOM ? 'pokeboom' : 'pokecatch';
+      trimmed.box.game = adapter.game;
       return {
         box: trimmed.box, total: full.mons.length, excluded: 0,
         underground: typeof PokeCatchBox.undergroundStatus === 'function' ? PokeCatchBox.undergroundStatus(save) : null
@@ -859,7 +732,7 @@
     }
     try {
       const picked = PokeCatchBox.trimToKnown(PokeCatchBox.pickBox(save), PokeCatchBox.knownIds());
-      picked.box.game = IS_BOOM ? 'pokeboom' : 'pokecatch';
+      picked.box.game = adapter.game;
       return picked.box;
     } catch (e) {
       throw new Error('解析本机存档失败：' + String((e && e.message) || e));
@@ -2240,18 +2113,7 @@
   }
 
   function readSaveCached() {
-    if (IS_BOOM) return pbSaveCache ? { save: pbSaveCache } : null;
-    let raw = null;
-    try { raw = localStorage.getItem(SAVE_KEY); } catch (e) { return null; }
-    if (raw === saveCacheRaw && saveCache) return saveCache;
-    saveCacheRaw = raw;
-    saveCache = null;
-    if (!raw) return null;
-    try {
-      const save = JSON.parse(raw);
-      if (save && Array.isArray(save.mons)) saveCache = { save: save };
-    } catch (e) { /* ignore */ }
-    return saveCache;
+    return adapter.readSaveCached();
   }
 
   function dexInfo() {
@@ -2268,7 +2130,7 @@
 
   function familyRootOf(id) {
     const num = Number(id);
-    if (IS_BOOM && pbRootOverride.has(num)) return pbRootOverride.get(num);
+    if (adapter.rootOverride.has(num)) return adapter.rootOverride.get(num);
     return dexInfo().roots[num] || num;
   }
 
@@ -2525,7 +2387,7 @@
   }
 
   async function applyKeepForOpener(opener, mon, root, want) {
-    if (IS_BOOM) await refreshPbSave(true);
+    await adapter.refreshSave(true);
     if (document.querySelector('#modal-root.open')) await closeMonDetailModal();
     const opened = await openMonDetailForPlus(opener);
     if (!opened) throw new Error('未找到「+1 基础形态」开关');
@@ -2552,7 +2414,7 @@
       let domOk = 0;
       let lastKeep = beforeKeep;
       while (Date.now() < deadline) {
-        const latest = await refreshPbSave(true);
+        const latest = await adapter.refreshSave(true);
         const keep = (latest && latest.keepDup) || {};
         if (!!keep[root] === want) { ok = true; lastKeep = keep; break; }
         const domOn = rowChecked();
@@ -2574,7 +2436,7 @@
         if (removed.length === 1) actual = Number(removed[0]);
       }
       if (actual !== root && isFinite(actual) && actual > 0) {
-        pbRootOverride.set(Number(mon.id), actual);
+        adapter.rootOverride.set(Number(mon.id), actual);
       }
       return;
     }
@@ -2637,7 +2499,7 @@
       showToast('请先关闭当前弹窗，再使用快捷 +1');
       return;
     }
-    if (IS_BOOM) await refreshPbSave(true);
+    await adapter.refreshSave(true);
     const cached = readSaveCached();
     const save = cached && cached.save;
     if (!save) return;
@@ -2679,7 +2541,7 @@
       return;
     }
     if (!teamScreenActive()) return;
-    if (IS_BOOM) await refreshPbSave(true);
+    await adapter.refreshSave(true);
     const cached = readSaveCached();
     const save = cached && cached.save;
     if (!save) return;
@@ -2751,9 +2613,9 @@
     ensureChallengePickButton();
     syncPlusButtons();
     syncCloseLoopsButton();
-    if (IS_BOOM && (plusOne || plusAll) && teamScreenActive() && !pbSaveRefreshing &&
-      (!pbSaveCache || Date.now() - pbSaveAt > 800)) {
-      refreshPbSave(true).then(() => syncPlusButtons());
+    if (IS_BOOM && (plusOne || plusAll) && teamScreenActive() &&
+      !adapter.getRefreshing() && !adapter.isFresh()) {
+      adapter.refreshSave(true).then(() => syncPlusButtons());
     }
   }
 
@@ -3152,12 +3014,12 @@
       if (!slot) return true;
       const uid = slot.dataset.uid;
       await dragTeamSlotToPc(slot);
-      const gone = await waitFor(() => teamFilledUids().indexOf(uid) === -1, IS_BOOM ? 1600 : 900, 45);
+      const gone = await waitFor(() => teamFilledUids().indexOf(uid) === -1, adapter.timing.waitTeam, 45);
       if (!gone) {
         if (!teamFilledUids().length) return true;
         return false;
       }
-      if (IS_BOOM) await sleep(70);
+      if (adapter.timing.afterActionMs) await sleep(adapter.timing.afterActionMs);
     }
     return !teamFilledUids().length;
   }
@@ -3191,7 +3053,7 @@
     let cell = null;
     for (const query of queries) {
       setTeamSearch(query);
-      await waitFor(() => !!findCellIn(ctx.grid, uid), IS_BOOM ? 800 : 550, 45);
+      await waitFor(() => !!findCellIn(ctx.grid, uid), adapter.timing.waitCell, 45);
       cell = findCellIn(ctx.grid, uid);
       if (cell) break;
     }
@@ -3224,14 +3086,14 @@
     const cr = cell.getBoundingClientRect();
     const tr = target.getBoundingClientRect();
     await dragPointer(cell, cr.left + cr.width / 2, cr.top + cr.height / 2, tr.left + tr.width / 2, tr.top + tr.height / 2);
-    let added = await waitFor(() => teamFilledUids().indexOf(uid) !== -1, IS_BOOM ? 1900 : 950, 45);
+    let added = await waitFor(() => teamFilledUids().indexOf(uid) !== -1, adapter.timing.waitTeam + 300, 45);
     if (!added) {
       // Some rosters (e.g. the Block Boss team) add on click instead of drag.
       try { await clickPointerElement(cell); } catch (e) { /* ignore */ }
       added = await waitFor(() => teamFilledUids().indexOf(uid) !== -1, 900, 45);
     }
     if (!added) return { ok: false, reason: '游戏未接受（可能受队伍规则限制）' };
-    if (IS_BOOM) await sleep(70);
+    if (adapter.timing.afterActionMs) await sleep(adapter.timing.afterActionMs);
     return { ok: true };
   }
 
@@ -3250,7 +3112,7 @@
     for (const query of queries) {
       if (!eventPickerOpen()) return { ok: false, reason: '出战界面已关闭', closed: true };
       setEventSearch(query);
-      await waitFor(() => !!findCellIn('#evt-pc', uid), IS_BOOM ? 700 : 450, 45);
+      await waitFor(() => !!findCellIn('#evt-pc', uid), adapter.timing.waitEventCell, 45);
       cell = findCellIn('#evt-pc', uid);
       if (cell) break;
     }
@@ -3278,7 +3140,7 @@
       }
       return added ? { ok: true, closed: true } : { ok: false, reason: '出战界面已关闭', closed: true };
     }
-    const added = await waitFor(() => eventFilledUids().indexOf(uid) !== -1, IS_BOOM ? 1800 : 850, 45);
+    const added = await waitFor(() => eventFilledUids().indexOf(uid) !== -1, adapter.timing.waitEventTeam, 45);
     if (!added) return { ok: false, reason: '游戏未接受（可能受出战规则限制）' };
     return { ok: true };
   }

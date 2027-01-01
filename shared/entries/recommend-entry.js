@@ -1,12 +1,12 @@
 // Worker entry for the extension's local recommendation solver (bloc /
 // candy / world challenges, plus the shared catalog). Built from the guide's
 // production solver by build-solver.mjs.
-import { createRecommendationSolver } from '../pokecatch-online-guide/docs/.vitepress/theme/utils/boxTeam/recommendations.mjs';
-import { createBlockComputer } from '../pokecatch-online-guide/docs/.vitepress/theme/utils/boxTeam/computeBlock.mjs';
-import { poolLimit } from '../pokecatch-online-guide/docs/.vitepress/theme/utils/boxTeam/blockPool.mjs';
-import { solveWorld } from '../pokecatch-online-guide/docs/.vitepress/theme/utils/worldBossBox.mjs';
-import data from '../pokecatch-online-guide/docs/.vitepress/data/win-targets.json' with { type: 'json' };
-import pokedex from '../pokecatch-online-guide/docs/.vitepress/data/pokemon-index.json' with { type: 'json' };
+import { createRecommendationSolver } from '../../../pokecatch-online-guide/docs/.vitepress/theme/utils/boxTeam/recommendations.mjs';
+import { createBlockComputer } from '../../../pokecatch-online-guide/docs/.vitepress/theme/utils/boxTeam/computeBlock.mjs';
+import { poolLimit } from '../../../pokecatch-online-guide/docs/.vitepress/theme/utils/boxTeam/blockPool.mjs';
+import { solveWorld } from '../../../pokecatch-online-guide/docs/.vitepress/theme/utils/worldBossBox.mjs';
+import data from '../../../pokecatch-online-guide/docs/.vitepress/data/win-targets.json' with { type: 'json' };
+import pokedex from '../../../pokecatch-online-guide/docs/.vitepress/data/pokemon-index.json' with { type: 'json' };
 
 const MAX_THREADS = 8;
 

@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const guideRoot = resolve(process.env.GUIDE_ROOT || join(here, '..', 'pokecatch-online-guide'));
+const guideRoot = resolve(process.env.GUIDE_ROOT || join(here, '..', '..', 'pokecatch-online-guide'));
 const esbuildMain = join(guideRoot, 'node_modules', 'esbuild', 'lib', 'main.js');
 if (!existsSync(esbuildMain)) {
   console.error('esbuild not found at ' + esbuildMain + '\nRun `npm ci` in the guide checkout first, or set GUIDE_ROOT.');
@@ -29,21 +29,21 @@ const shared = {
 
 const solver = await build({
   ...shared,
-  entryPoints: [join(here, 'solver-entry.js')],
-  outfile: join(here, 'solver-worker.js'),
+  entryPoints: [join(here, '..', 'shared', 'entries', 'solver-entry.js')],
+  outfile: join(here, 'workers', 'solver-worker.js'),
   format: 'esm'
 });
 const compute = await build({
   ...shared,
-  entryPoints: [join(here, 'compute-entry.js')],
-  outfile: join(here, 'compute-worker.js'),
+  entryPoints: [join(here, '..', 'shared', 'entries', 'compute-entry.js')],
+  outfile: join(here, 'workers', 'compute-worker.js'),
   // Classic worker so the solver worker can spawn nested slots directly.
   format: 'iife'
 });
 const recommend = await build({
   ...shared,
-  entryPoints: [join(here, 'recommend-entry.js')],
-  outfile: join(here, 'recommend-worker.js'),
+  entryPoints: [join(here, '..', 'shared', 'entries', 'recommend-entry.js')],
+  outfile: join(here, 'workers', 'recommend-worker.js'),
   // Classic worker spawned by solver-host for elite / bloc / candy / world.
   format: 'iife'
 });

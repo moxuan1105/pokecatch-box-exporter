@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const guide = join(here, '..', 'pokecatch-online-guide');
+const guide = join(here, '..', '..', 'pokecatch-online-guide');
 const boomArchive = join(guide, 'scripts', 'cache', 'pokeboom', '0.5.02');
 const pcData = join(guide, 'docs', '.vitepress', 'data');
 
@@ -195,7 +195,7 @@ if (holidayIdx >= 0) {
 function loadBoomWorker() {
   const candidates = [
     join(guide, 'scripts', 'cache', 'pokeboom', '0.5.02', 'local-start-worker.js'),
-    join(here, '..', 'pokeboom-jsfile', 'local-start-worker.js')
+    join(here, '..', '..', 'pokeboom-jsfile', 'local-start-worker.js')
   ];
   const file = candidates.find(p => existsSync(p));
   if (!file) return null;
@@ -333,7 +333,7 @@ const rules = {
   rage: boom.CONFIG.LEGEND_ZONE.RAGE,
   burst: boom.CONFIG.LEGEND_ZONE.BURST
 };
-writeFileSync(join(here, 'boom-win-rules.json'), JSON.stringify(rules));
+writeFileSync(join(here, 'data', 'win-rules.json'), JSON.stringify(rules));
 
 // ---------- win-targets-boom.json ----------
 const boomRegions = (boom.STORY.REGIONS || []).map(r => r.key).filter(Boolean);
@@ -389,7 +389,7 @@ const targets = {
   bloc: { ...pcTargets.bloc, bosses: boom.CONFIG.BLOC_BOSS.BOSSES },
   types: pcTargets.types
 };
-writeFileSync(join(here, 'boom-win-targets.json'), JSON.stringify(targets));
+writeFileSync(join(here, 'data', 'win-targets.json'), JSON.stringify(targets));
 
 // ---------- pokemon-index-boom.json ----------
 const index = {};
@@ -441,18 +441,18 @@ for (const [id, name] of Object.entries(inlineNames)) {
   }
   index[id] = row;
 }
-writeFileSync(join(here, 'boom-pokemon-index.json'), JSON.stringify(index));
+writeFileSync(join(here, 'data', 'pokemon-index.json'), JSON.stringify(index));
 
 // ---------- box-rules-boom.json ----------
 const boxRules = JSON.parse(readFileSync(join(pcData, 'box-rules.json'), 'utf8'));
-writeFileSync(join(here, 'boom-box-rules.json'), JSON.stringify({
+writeFileSync(join(here, 'data', 'box-rules.json'), JSON.stringify({
   ...boxRules,
   ...meta
 }));
 
 // ---------- win-reference-boom.json ----------
 const winRef = JSON.parse(readFileSync(join(pcData, 'win-reference.json'), 'utf8'));
-writeFileSync(join(here, 'boom-win-reference.json'), JSON.stringify({
+writeFileSync(join(here, 'data', 'win-reference.json'), JSON.stringify({
   ...winRef,
   ...meta
 }));

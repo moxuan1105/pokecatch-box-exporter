@@ -199,18 +199,18 @@
     return String((err && err.message) || err || '未知错误');
   }
 
-  function isPokeboomUrl(value) {
-    if (!value) return false;
-    try {
-      return new URL(value).hostname === 'pokeboom-online.club';
-    } catch (e) {
-      return false;
+  // PokeCatch is the primary game; Poke'Boom is isolated in pokeboom/.
+  function activeAdapter() {
+    var adapters = globalThis.PopupGameAdapters || {};
+    if (currentTab && adapters.pokeboom && adapters.pokeboom.matches(currentTab.url)) {
+      return adapters.pokeboom;
     }
+    return adapters.pokecatch || null;
   }
 
-  // Poke'Boom now has its own data-built solver workers (boom-*.js).
-  function boomTabActive() {
-    return isPokeboomUrl(currentTab && currentTab.url);
+  function isPokeboomUrl(value) {
+    var adapters = globalThis.PopupGameAdapters || {};
+    return !!(adapters.pokeboom && adapters.pokeboom.matches(value));
   }
 
   function isGameUrl(value) {
@@ -233,45 +233,6 @@
     if (!Array.isArray(results) || !results.length) return null;
     var last = results[results.length - 1];
     return last ? last.result : null;
-  }
-
-  async function runBoomHelper(tabId, method) {
-    var results = await chrome.scripting.executeScript({
-      target: { tabId: tabId },
-      func: async function (name) {
-        if (!globalThis.PokeBoomBox || typeof globalThis.PokeBoomBox[name] !== 'function') {
-          return { ok: false, code: 'NOT_READY' };
-        }
-        return await globalThis.PokeBoomBox[name]();
-      },
-      args: [method]
-    });
-    if (!Array.isArray(results) || !results.length) return null;
-    var last = results[results.length - 1];
-    return last ? last.result : null;
-  }
-
-  async function runBoomInTab(tabId) {
-    var result = await runBoomHelper(tabId, 'readBox');
-    if (result && result.code === 'NOT_READY') {
-      // The page may have been opened before the extension was installed.
-      try {
-        await chrome.scripting.executeScript({ target: { tabId: tabId }, files: ['box.js', 'boom-box.js'] });
-      } catch (e) { /* ignore */ }
-      result = await runBoomHelper(tabId, 'readBox');
-    }
-    return result;
-  }
-
-  async function runBoomSaveInTab(tabId) {
-    var result = await runBoomHelper(tabId, 'readSave');
-    if (result && result.code === 'NOT_READY') {
-      try {
-        await chrome.scripting.executeScript({ target: { tabId: tabId }, files: ['box.js', 'boom-box.js'] });
-      } catch (e) { /* ignore */ }
-      result = await runBoomHelper(tabId, 'readSave');
-    }
-    return result;
   }
 
   async function refresh() {
@@ -306,16 +267,18 @@
       return;
     }
 
-    if (isPokeboomUrl(tab.url)) {
-      var boom = null;
-      try {
-        boom = await runBoomInTab(tab.id);
-      } catch (e) {
-        boom = { ok: false, code: 'EXTRACT_FAILED', message: describeError(e) };
-      }
-      if (boom && boom.ok && boom.box) {
-        currentBox = boom.box;
-        skippedMons = boom.skipped || 0;
+    var adapter = activeAdapter();
+    var result;
+    try {
+      result = await adapter.refresh(tab);
+    } catch (e) {
+      showNotice('无法访问当前页面', '请确认游戏页已完全加载后重试。如果刚更新过扩展，请刷新游戏页。', [describeError(e)]);
+      return;
+    }
+    if (adapter.game === 'pokeboom') {
+      if (result && result.ok && result.box) {
+        currentBox = result.box;
+        skippedMons = result.skipped || 0;
         renderBox(currentBox);
         setStatus('已读取 Poke\'Boom 本机存档（IndexedDB），可导出 Box JSON 或备份存档。');
         showOnly('content');
@@ -323,9 +286,9 @@
       }
       showNotice(
         'Poke\'Boom 页面',
-        '无法读取 Poke\'Boom 存档：' + (boom && boom.code === 'NO_SAVE'
+        '无法读取 Poke\'Boom 存档：' + (result && result.code === 'NO_SAVE'
           ? '没有找到已登录账号的存档'
-          : describeError(boom && (boom.message || boom.code))) + '。请先在游戏中登录账号并进入游戏后重试。',
+          : describeError(result && (result.message || result.code))) + '。请先在游戏中登录账号并进入游戏后重试。',
         [
           '登录 Poke\'Boom 账号并进入可游玩状态（存档已同步到本机）',
           '保持该标签页在前台，再次点击工具栏上的扩展图标',
@@ -334,33 +297,10 @@
       );
       return;
     }
-
-    var result;
-    try {
-      // The seed export needs the page's BUILD id, which lives in the main
-      // world. Snapshot it into <html data-pcie-build> before extracting.
-      if (/^https:\/\/pokecatch-online\.app\//.test(tab.url || '')) {
-        try {
-          await chrome.scripting.executeScript({
-            target: { tabId: tab.id },
-            world: 'MAIN',
-            func: function () {
-              document.documentElement.setAttribute('data-pcie-build', String(globalThis.BUILD || ''));
-            }
-          });
-        } catch (e) { /* the seed attach falls back to VERSION/UNAVAILABLE */ }
-      }
-      result = await runInTab(tab.id, ['box.js', 'seed-box.js', 'extract.js']);
-    } catch (e) {
-      showNotice('无法访问当前页面', '请确认游戏页已完全加载后重试。如果刚更新过扩展，请刷新游戏页。', [describeError(e)]);
-      return;
-    }
-
     if (!result || !result.ok) {
       showExtractError(result);
       return;
     }
-
     currentBox = result.box;
     skippedMons = result.skipped || 0;
     currentUnderground = result.underground || null;
@@ -449,7 +389,7 @@
       var seedState = guideSeedState(payload);
       var s = PokeCatchBox.summarize(payload);
       var stamp = timestamp();
-      var base = isPokeboomUrl(currentTab && currentTab.url) ? 'pokeboom-box' : 'pokecatch-box';
+      var base = (activeAdapter() || {}).exportPrefix || 'pokecatch-box';
       var name = base + '-' + stamp + '.json';
       downloadText(name, JSON.stringify(payload));
       setStatus('已导出 ' + name + '（' + s.total.toLocaleString('en-US') + ' 只）' +
@@ -700,7 +640,7 @@
     if (await chrome.offscreen.hasDocument()) return;
     try {
       await chrome.offscreen.createDocument({
-        url: 'solver.html',
+        url: 'shared/solver.html',
         reasons: ['WORKERS'],
         justification: 'Run the local Underground team solver in a Web Worker'
       });
@@ -1010,7 +950,7 @@
     renderChallengeOptions();
     ensureOffscreen().then(function () {
       if (jobId !== catalogJob) return;
-      chrome.runtime.sendMessage({ type: 'pcie-catalog', id: jobId, boom: boomTabActive() }, function () { void chrome.runtime.lastError; });
+      chrome.runtime.sendMessage({ type: 'pcie-catalog', id: jobId, boom: !!(activeAdapter() && activeAdapter().catalogFlag) }, function () { void chrome.runtime.lastError; });
     }).catch(function (e) {
       if (jobId !== catalogJob) return;
       catalogJob = 0;
@@ -1468,7 +1408,7 @@
           playedToday: false
         };
       }
-      chrome.runtime.sendMessage({ type: 'pcie-solve', id: jobId, boom: boomTabActive(), request: request }, function (response) {
+      chrome.runtime.sendMessage({ type: 'pcie-solve', id: jobId, boom: !!(activeAdapter() && activeAdapter().catalogFlag), request: request }, function (response) {
         if (jobId !== solveJob) return;
         var err = chrome.runtime.lastError && chrome.runtime.lastError.message;
         if (!err && response && response.ok === false) err = response.error || '求解器拒绝任务';
@@ -1485,43 +1425,31 @@
     }
   }
 
-  async function runUndergroundBoxInTab(tabId, fullSim, boom) {
+  async function runUndergroundBoxInTab(tabId, fullSim) {
+    var adapter = activeAdapter();
     try {
-      await chrome.scripting.executeScript({ target: { tabId: tabId }, files: boom ? ['box.js', 'boom-box.js'] : ['box.js'] });
+      var save = await adapter.readGameInTab(tabId);
+      if (!save || !Array.isArray(save.mons)) return { ok: false, code: 'NO_SAVE' };
       var results = await chrome.scripting.executeScript({
         target: { tabId: tabId },
-        func: async function (opts) {
+        func: function (opts) {
           try {
             if (!globalThis.PokeCatchBox || typeof globalThis.PokeCatchBox.undergroundBox !== 'function') {
               return { ok: false, code: 'NOT_READY' };
             }
-            var save;
-            if (opts.boom) {
-              if (!globalThis.PokeBoomBox || typeof globalThis.PokeBoomBox.readGame !== 'function') {
-                return { ok: false, code: 'NOT_READY' };
-              }
-              var game = await globalThis.PokeBoomBox.readGame();
-              if (!game || !Array.isArray(game.mons)) return { ok: false, code: 'NO_SAVE' };
-              save = globalThis.PokeBoomBox.buildSave(game);
-            } else {
-              var raw = localStorage.getItem(PokeCatchBox.SAVE_KEY);
-              if (!raw) return { ok: false, code: 'NO_SAVE' };
-              save = JSON.parse(raw);
-              if (!save || !Array.isArray(save.mons)) return { ok: false, code: 'INVALID_SAVE' };
-            }
-            var picked = opts.full ? PokeCatchBox.pickBox(save) : PokeCatchBox.undergroundBox(save);
+            var picked = opts.full ? PokeCatchBox.pickBox(opts.save) : PokeCatchBox.undergroundBox(opts.save);
             var trimmed = PokeCatchBox.trimToKnown(picked, PokeCatchBox.knownIds());
-            trimmed.box.game = opts.boom ? 'pokeboom' : 'pokecatch';
+            trimmed.box.game = opts.game;
             return {
               ok: true, box: trimmed.box,
-              excluded: opts.full ? 0 : (PokeCatchBox.pickBox(save).mons.length - trimmed.box.mons.length),
-              underground: typeof PokeCatchBox.undergroundStatus === 'function' ? PokeCatchBox.undergroundStatus(save) : null
+              excluded: opts.full ? 0 : (PokeCatchBox.pickBox(opts.save).mons.length - trimmed.box.mons.length),
+              underground: typeof PokeCatchBox.undergroundStatus === 'function' ? PokeCatchBox.undergroundStatus(opts.save) : null
             };
           } catch (e) {
             return { ok: false, message: String((e && e.message) || e) };
           }
         },
-        args: [{ full: fullSim === true, boom: boom === true }]
+        args: [{ full: fullSim === true, save: save, game: adapter.game }]
       });
       if (!Array.isArray(results) || !results.length) return { ok: false, message: 'NO_RESULT' };
       return results[results.length - 1].result;
@@ -1556,7 +1484,7 @@
     var fullSim = els.ugFullSim ? els.ugFullSim.checked === true : false;
     setLocalStatus('正在读取当前可出战的宝可梦…');
     try {
-      var prepared = await runUndergroundBoxInTab(currentTab.id, fullSim, boomTabActive());
+      var prepared = await runUndergroundBoxInTab(currentTab.id, fullSim);
       if (jobId !== solveJob) return;
       if (!prepared || !prepared.ok) {
         els.solveLocal.disabled = false;
@@ -1603,7 +1531,7 @@
       chrome.runtime.sendMessage({
         type: 'pcie-solve',
         id: jobId,
-        boom: boomTabActive(),
+        boom: !!(activeAdapter() && activeAdapter().catalogFlag),
         request: {
           box: solveBox,
           revision: Date.now(),
@@ -1680,7 +1608,7 @@
     if (result && result.code === 'NOT_READY') {
       // The page may have been opened before the extension was installed or updated.
       try {
-        await chrome.scripting.executeScript({ target: { tabId: tabId }, files: ['loops.js'] });
+        await chrome.scripting.executeScript({ target: { tabId: tabId }, files: ['shared/loops.js'] });
       } catch (e) { /* ignore */ }
       result = await run();
     }
@@ -1721,10 +1649,8 @@
     clearStatus();
     els.backupSave.disabled = true;
     try {
-      var isBoom = isPokeboomUrl(currentTab.url);
-      var result = isBoom
-        ? await runBoomSaveInTab(currentTab.id)
-        : await runInTab(currentTab.id, ['box.js', 'raw.js']);
+      var adapter = activeAdapter();
+      var result = await adapter.readSave(currentTab.id);
       if (!result || !result.ok) {
         if (result && result.code === 'NO_SAVE') {
           setStatus('未找到本机存档，无法备份。', true);
@@ -1733,7 +1659,7 @@
         }
         return;
       }
-      var filename = (isBoom ? 'pokeboom-save-backup-' : 'pokecatch-save-backup-') + timestamp() + '.json';
+      var filename = (adapter.backupPrefix || 'pokecatch-save-backup-') + timestamp() + '.json';
       downloadText(filename, result.raw);
       setStatus('已备份完整存档：' + filename);
     } catch (e) {
@@ -1894,7 +1820,7 @@
       return;
     }
     if (isPokeboomUrl(tab.url)) {
-      els.bgRunHint.textContent = 'Poke\'Boom 暂不支持后台推进，此开关仅对 PokeCatch 生效。';
+      els.bgRunHint.textContent = (activeAdapter() || {}).bgRunHint || '';
       els.bgRunHint.classList.remove('warn');
       return;
     }

@@ -1,6 +1,6 @@
 // Offscreen document host: owns the local Underground solver Web Worker and
 // the local recommendation solver Worker (elite / bloc / candy / world).
-// Poke'Boom uses its own data-built pair of workers (boom-*.js) selected by
+// Poke'Boom uses its own data-built pair of workers in pokeboom/workers/,
 // msg.boom. MV3 service workers are terminated after 30s, so long
 // computations live here.
 (function () {
@@ -68,19 +68,19 @@
 
   function ensureSolverWorker(boom) {
     if (boom) {
-      if (!boomSolverWorker) boomSolverWorker = attachWorker(new Worker('boom-solver-worker.js', { type: 'module' }));
+      if (!boomSolverWorker) boomSolverWorker = attachWorker(new Worker('../pokeboom/workers/solver-worker.js', { type: 'module' }));
       return boomSolverWorker;
     }
-    if (!solverWorker) solverWorker = attachWorker(new Worker('solver-worker.js', { type: 'module' }));
+    if (!solverWorker) solverWorker = attachWorker(new Worker('../pokecatch/workers/solver-worker.js', { type: 'module' }));
     return solverWorker;
   }
 
   function ensureRecoWorker(boom) {
     if (boom) {
-      if (!boomRecoWorker) boomRecoWorker = attachWorker(new Worker('boom-recommend-worker.js'));
+      if (!boomRecoWorker) boomRecoWorker = attachWorker(new Worker('../pokeboom/workers/recommend-worker.js'));
       return boomRecoWorker;
     }
-    if (!recoWorker) recoWorker = attachWorker(new Worker('recommend-worker.js'));
+    if (!recoWorker) recoWorker = attachWorker(new Worker('../pokecatch/workers/recommend-worker.js'));
     return recoWorker;
   }
 

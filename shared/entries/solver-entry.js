@@ -1,9 +1,9 @@
 // Worker entry for the extension's local Underground solver.
 // Built from the guide's production solver by build-solver.mjs.
-import { createUndergroundSolver } from '../pokecatch-online-guide/docs/.vitepress/theme/utils/undergroundBoxSolver.mjs';
-import { openRequest, recommendationReport } from '../pokecatch-online-guide/docs/.vitepress/theme/utils/boxTeam/openMoves.mjs';
-import { createBlockComputer } from '../pokecatch-online-guide/docs/.vitepress/theme/utils/boxTeam/computeBlock.mjs';
-import { freshDay, conditions } from '../pokecatch-online-guide/docs/.vitepress/theme/utils/undergroundBoxPage.mjs';
+import { createUndergroundSolver } from '../../../pokecatch-online-guide/docs/.vitepress/theme/utils/undergroundBoxSolver.mjs';
+import { openRequest, recommendationReport } from '../../../pokecatch-online-guide/docs/.vitepress/theme/utils/boxTeam/openMoves.mjs';
+import { createBlockComputer } from '../../../pokecatch-online-guide/docs/.vitepress/theme/utils/boxTeam/computeBlock.mjs';
+import { freshDay, conditions } from '../../../pokecatch-online-guide/docs/.vitepress/theme/utils/undergroundBoxPage.mjs';
 
 // The guide's block pool never opens more than 8 slots. Keep the same cap here
 // and let the user pick any supported count up to this computer's cores.

@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const guideRoot = resolve(process.env.GUIDE_ROOT || join(here, '..', 'pokecatch-online-guide-main'));
+const guideRoot = resolve(process.env.GUIDE_ROOT || join(here, '..', '..', 'pokecatch-online-guide'));
 const esbuildMain = join(guideRoot, 'node_modules', 'esbuild', 'lib', 'main.js');
 if (!existsSync(esbuildMain)) {
   console.error('esbuild not found at ' + esbuildMain + '\nRun `npm ci` in the guide checkout first, or set GUIDE_ROOT.');
@@ -17,7 +17,7 @@ if (!existsSync(esbuildMain)) {
 const { build } = await import(pathToFileURL(esbuildMain).href);
 
 const seed = await build({
-  entryPoints: [join(here, 'seed-entry.js')],
+  entryPoints: [join(here, '..', 'shared', 'entries', 'seed-entry.js')],
   outfile: join(here, 'seed-box.js'),
   bundle: true,
   platform: 'browser',

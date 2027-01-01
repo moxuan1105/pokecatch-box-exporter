@@ -2,11 +2,16 @@
   "manifest_version": 3,
   "name": "PokeCatch Box 导出",
   "short_name": "PC Box 导出",
-  "version": "1.18.9",
+  "version": "1.19.0",
   "description": "导出 PokeCatch Box、按当前 Box 在攻略站生成地下阵容、快速导入队伍、一键关闭所有循环、被遮挡/后台继续推进地图，并独立控制列表快捷 +1 与一键「全部 +1」（PokeCatch 与 Poke'Boom）。",
-  "permissions": ["activeTab", "scripting", "storage", "offscreen"],
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "offscreen"
+  ],
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "shared/background.js"
   },
   "host_permissions": [
     "https://pokecatch-online.app/*",
@@ -23,7 +28,9 @@
         "http://127.0.0.1/*",
         "http://localhost/*"
       ],
-      "js": ["bg-run-hook.js"],
+      "js": [
+        "shared/bg-run-hook.js"
+      ],
       "run_at": "document_start",
       "world": "MAIN"
     },
@@ -33,39 +40,57 @@
         "http://127.0.0.1/*",
         "http://localhost/*"
       ],
-      "js": ["bg-run-bridge.js"],
+      "js": [
+        "shared/bg-run-bridge.js"
+      ],
       "run_at": "document_start"
     },
     {
       "matches": [
         "https://pokecatch-online.app/*",
-        "https://pokeboom-online.club/*",
         "http://127.0.0.1/*",
         "http://localhost/*"
       ],
-      "js": ["dex-data.js", "box.js", "team-core.js", "loops.js", "content.js"],
+      "js": [
+        "shared/dex-data.js",
+        "shared/box.js",
+        "shared/team-core.js",
+        "shared/loops.js",
+        "pokecatch/adapter.js",
+        "shared/content.js"
+      ],
       "run_at": "document_idle"
     },
     {
-      "matches": ["https://pokeboom-online.club/*"],
-      "js": ["dex-data.js", "box.js", "boom-box.js"],
+      "matches": [
+        "https://pokeboom-online.club/*"
+      ],
+      "js": [
+        "shared/dex-data.js",
+        "shared/box.js",
+        "shared/team-core.js",
+        "pokeboom/box.js",
+        "pokeboom/adapter.js",
+        "shared/loops.js",
+        "shared/content.js"
+      ],
       "run_at": "document_idle"
     }
   ],
   "icons": {
-    "16": "icons/icon16.png",
-    "32": "icons/icon32.png",
-    "48": "icons/icon48.png",
-    "128": "icons/icon128.png"
+    "16": "shared/icons/icon16.png",
+    "32": "shared/icons/icon32.png",
+    "48": "shared/icons/icon48.png",
+    "128": "shared/icons/icon128.png"
   },
   "action": {
     "default_title": "导出 PokeCatch Box",
-    "default_popup": "popup.html",
+    "default_popup": "shared/popup.html",
     "default_icon": {
-      "16": "icons/icon16.png",
-      "32": "icons/icon32.png",
-      "48": "icons/icon48.png",
-      "128": "icons/icon128.png"
+      "16": "shared/icons/icon16.png",
+      "32": "shared/icons/icon32.png",
+      "48": "shared/icons/icon48.png",
+      "128": "shared/icons/icon128.png"
     }
   }
 }
