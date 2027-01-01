@@ -1485,33 +1485,43 @@
     }
   }
 
-  async function runUndergroundBoxInTab(tabId, fullSim) {
+  async function runUndergroundBoxInTab(tabId, fullSim, boom) {
     try {
-      await chrome.scripting.executeScript({ target: { tabId: tabId }, files: ['box.js'] });
+      await chrome.scripting.executeScript({ target: { tabId: tabId }, files: boom ? ['box.js', 'boom-box.js'] : ['box.js'] });
       var results = await chrome.scripting.executeScript({
         target: { tabId: tabId },
-        func: function (full) {
+        func: async function (opts) {
           try {
             if (!globalThis.PokeCatchBox || typeof globalThis.PokeCatchBox.undergroundBox !== 'function') {
               return { ok: false, code: 'NOT_READY' };
             }
-            var raw = localStorage.getItem(PokeCatchBox.SAVE_KEY);
-            if (!raw) return { ok: false, code: 'NO_SAVE' };
-            var save = JSON.parse(raw);
-            if (!save || !Array.isArray(save.mons)) return { ok: false, code: 'INVALID_SAVE' };
-            var picked = full ? PokeCatchBox.pickBox(save) : PokeCatchBox.undergroundBox(save);
+            var save;
+            if (opts.boom) {
+              if (!globalThis.PokeBoomBox || typeof globalThis.PokeBoomBox.readGame !== 'function') {
+                return { ok: false, code: 'NOT_READY' };
+              }
+              var game = await globalThis.PokeBoomBox.readGame();
+              if (!game || !Array.isArray(game.mons)) return { ok: false, code: 'NO_SAVE' };
+              save = globalThis.PokeBoomBox.buildSave(game);
+            } else {
+              var raw = localStorage.getItem(PokeCatchBox.SAVE_KEY);
+              if (!raw) return { ok: false, code: 'NO_SAVE' };
+              save = JSON.parse(raw);
+              if (!save || !Array.isArray(save.mons)) return { ok: false, code: 'INVALID_SAVE' };
+            }
+            var picked = opts.full ? PokeCatchBox.pickBox(save) : PokeCatchBox.undergroundBox(save);
             var trimmed = PokeCatchBox.trimToKnown(picked, PokeCatchBox.knownIds());
-            trimmed.box.game = 'pokecatch';
+            trimmed.box.game = opts.boom ? 'pokeboom' : 'pokecatch';
             return {
               ok: true, box: trimmed.box,
-              excluded: full ? 0 : (PokeCatchBox.pickBox(save).mons.length - trimmed.box.mons.length),
+              excluded: opts.full ? 0 : (PokeCatchBox.pickBox(save).mons.length - trimmed.box.mons.length),
               underground: typeof PokeCatchBox.undergroundStatus === 'function' ? PokeCatchBox.undergroundStatus(save) : null
             };
           } catch (e) {
             return { ok: false, message: String((e && e.message) || e) };
           }
         },
-        args: [fullSim === true]
+        args: [{ full: fullSim === true, boom: boom === true }]
       });
       if (!Array.isArray(results) || !results.length) return { ok: false, message: 'NO_RESULT' };
       return results[results.length - 1].result;
@@ -1546,7 +1556,7 @@
     var fullSim = els.ugFullSim ? els.ugFullSim.checked === true : false;
     setLocalStatus('正在读取当前可出战的宝可梦…');
     try {
-      var prepared = await runUndergroundBoxInTab(currentTab.id, fullSim);
+      var prepared = await runUndergroundBoxInTab(currentTab.id, fullSim, boomTabActive());
       if (jobId !== solveJob) return;
       if (!prepared || !prepared.ok) {
         els.solveLocal.disabled = false;
